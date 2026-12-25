@@ -26,13 +26,16 @@ PS5 Dump Forge 可在 PS5、Windows、macOS 和 Linux 上运行。它能转换�
 - **工作台**（Workbench）：**编辑文件**（Edit files）可修改游戏或镜像中的文件，或从任意来源提取部分文件。其他工具有 **游戏检查**（Dump check）、**比较**（Compare）、**语言**（Languages）、**恢复元数据**（Restore metadata）、**制作补丁**（Make patch）、**应用补丁**（Apply patch）和 **DLC 包**（DLC packages）。游戏卡片显示封面、标题、所需固件、向下移植固件（`fakelib/`）、内置 DLC 和 `param.json`，并列出中断任务遗留的 `.part` 文件。
 - **连接、传输和即时转换**：通过 **自动发现**（Autodiscovery）找到的另一个 Forge 或 NAS（SMB、FTP、NFS）可以作为来源和输出位置。直接在设备之间转换或复制文件，本机不产生临时副本。
 - **附加内容**（Additional content）：DLC 或更新（没有 `eboot.bin`，但有有效的 `param.json`）在各处都会标明，可以编辑，也可以转换成文件夹或调试版 FPKG。
+- **游戏旁边的 DLC**：构建 PS5 游戏的 FPKG 时，“构建”还会找到旁边以文件夹形式转储的 DLC（`<content id>-ac`），并为每个 DLC 排队构建单独的 FPKG。可用开关关闭。
 - **速度**：（与激情）。
 
 ## PS4 游戏
 
 PS4 `.pkg`，或 PS4 游戏文件夹或镜像（带有 `sce_sys/param.sfo` 的），和 PS5 游戏一样可以作为来源。它可以转换成文件夹、`exfat`、`ffpkg`、`ffpfs` 或 `ffpfsc`，选择 **FPKG** 则用它构建 PS4 安装包（`.pkg`）。PS4 追加内容仍是独立的安装包：用 **安装** 来安装它。资源包、向下移植、AMPR 运行时和 Sony 元数据仅适用于 PS5，PS4 游戏不提供这些选项。
 
-PS4 更新无法单独转换，因为它只包含有改动的文件。请在“构建”的 **应用更新**（Apply update）步骤中，或用工作台的 **应用补丁**，把它合并进游戏的 `.pkg`；“应用补丁”也接受以文件夹形式转储的更新。
+PS4 更新无法单独转换，因为它只包含有改动的文件。请在“构建”的 **应用更新**（Apply update）步骤中，或用工作台的 **应用补丁**，把它合并进游戏（`.pkg`、文件夹或镜像）；“应用补丁”也接受以文件夹形式转储的更新。
+
+以文件夹形式转储的更新也能合并进 PS5 游戏的文件夹或镜像。打开 `CUSA01234-app0` 这样的游戏时，“构建”会找到旁边较新的 `CUSA01234-patch0` 并将其合并；可在 **应用更新** 步骤中移除，或在设置中关闭此功能。PS5 的补丁 `.pkg` 仍需要制作它时所用的基础 `.pkg`。
 
 ## 传输和即时转换
 
@@ -123,6 +126,7 @@ Releases 页面上的每个下载项都是单个文件，不是压缩包：可�
 ./ps5-dump-forge convert ~/Games/PPSA01234 --to exfat --full-verify     # check every byte, not a sample
 ./ps5-dump-forge convert Game.part1.rar --to ffpkg --password-stdin     # archive source; password from stdin
 ./ps5-dump-forge convert CUSA01234-update.pkg --patch-base CUSA01234.pkg --to pkg   # a PS4 update merged into its game
+./ps5-dump-forge convert CUSA01234-app0 --merge-update --to pkg   # a game merged with the update folder beside it (CUSA01234-patch0)
 ```
 
 ## 从源码构建

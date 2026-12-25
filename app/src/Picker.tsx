@@ -5,12 +5,12 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react
 
 import { errorText, prettyBytes, runtimePlatform } from "./api";
 import { NAS_PORT, type NasProtocol } from "./peers";
-import { Dots, FOCUSABLE, openOverlay, pairPromptUp, panelId, tabId, TabList } from "./common";
+import { Dots, FOCUSABLE, isWithin, openOverlay, pairPromptUp, panelId, tabId, TabList } from "./common";
 import { useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
 import { Icon, type IconName } from "./icons";
 import { Bookmarks, BookmarkToggle } from "./bookmarks";
-import { joinPath, SEPARATORS } from "./paths";
+import { dirname, joinPath, SEPARATORS } from "./paths";
 import { shownRoots } from "./prefs";
 import type { PickOptions } from "./transport";
 
@@ -30,7 +30,7 @@ export interface Listing {
 }
 
 /** Where the last browse ended, for the next one (kept until the page closes). */
-let lastDir: string | null = null;
+const lastDir: { source: string | null; output: string | null } = { source: null, output: null };
 
 export interface SavedDevices {
   devices: { key_id: string; name: string; online: boolean }[];
@@ -208,6 +208,14 @@ function Picker({
     if (!pairPromptUp()) cancel.current?.focus();
   }, []);
 
+  /** The folder `path` is in, while still inside a root. */
+  const above = async (path: string): Promise<string | null> => {
+    const up = dirname(path);
+    const root = tabs[tabAt.current]?.root ?? null;
+    const known = root !== null ? [root] : await roots(o, b, tabs.length > 0).then((l) => l.entries.map((e) => e.path), () => []);
+    return up && known.some((r) => isWithin(up, r)) ? up : null;
+  };
+
   const go = async (path: string | null, fallBack = false) => {
     const mine = ++seq.current;
     const at = path ?? tabs[tabAt.current]?.root ?? null;
@@ -222,12 +230,14 @@ function Picker({
       setListing(l);
       setFilter(""); // typed while this folder was on its way
       if (l.path === null) setRoots(l.entries.map((e) => e.path));
-      lastDir = l.path;
+      lastDir[o.output ? "output" : "source"] = l.path;
     } catch (e) {
       if (mine !== seq.current) return;
-      // The last folder may be gone (a drive unplugged): start from the drives instead.
-      if (fallBack) void go(null);
-      else {
+      // The last folder may be gone (a source deleted once built): the nearest one left, else (a drive unplugged) the drives.
+      if (fallBack) {
+        const up = at === null ? null : await above(at);
+        if (mine === seq.current) void go(up, up !== null && !isNet(up));
+      } else {
         setPending(false);
         setError(errorText(e));
       }
@@ -236,7 +246,7 @@ function Picker({
 
   useEffect(() => {
     // Another device's folder is a start only on its tab, or, without tabs, a NAS folder for a picker listing NAS.
-    let start = o.start ?? lastDir;
+    let start = o.start ?? lastDir[o.output ? "output" : "source"];
     if (o.local && start !== null && isNet(start)) start = null;
     const at = start === null ? -1 : tabs.findIndex((d) => d.root !== null && within(start!, d.root));
     if (at > 0) {

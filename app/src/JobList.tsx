@@ -493,9 +493,9 @@ function outputType(r: ConvertRequest | undefined, output: string): string {
   return R.kinds[kind] ?? kindLabel(kind);
 }
 
-/** A Make patch job: a base, a folder source and a `.pkg` output; a PS4 update folder's merge is told apart by core's log. */
+/** A Make patch job: a base `.pkg`, a folder source and a `.pkg` output; a PS4 update folder's merge is told apart by core's log. */
 const makesPatch = ({ request: r, log }: Job) =>
-  !!r?.patch_base && r.format === "pkg" && !/\.pkg$/i.test(r.source) && !log.some((l) => l.startsWith("PS4 merge:"));
+  !!r?.patch_base && /\.pkg$/i.test(r.patch_base) && r.format === "pkg" && !/\.pkg$/i.test(r.source) && !log.some((l) => l.startsWith("PS4 merge:"));
 
 /** As label + text (the card and the copied summary alike). */
 function resultFacts(job: Job, report: JobReport, shown: (p: string) => string): [Fact, string][] {

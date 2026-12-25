@@ -24,7 +24,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
                          [--patch-base <base.pkg> [--patch-rebuild]] [--strip-dlc-emu]
-                         [--whole-game]
+                         [--merge-update] [--whole-game]
                          [--entitlement-key <32 hex>]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
@@ -74,8 +74,12 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             whole updated game is converted (every base block is checked against its SHA3).
             With a folder as the source and --to pkg: makes an update (LIH) of the base plus
             the folder's files (changed and new); the base must be a plaintext Kraken .pkg.
-            With a PS4 update (.pkg or folder) as the source: its PS4 game, a local .pkg; the
-            update is merged into it (any --to, pkg = a PS4 package)
+            With a PS4 update (.pkg or folder) as the source: its PS4 game, a local .pkg, folder
+            or image; the update is merged into it (any --to, pkg = a PS4 package).
+            With a PS5 update folder as the source: its game's folder or image, merged the same way
+  --merge-update
+            the source is the game: merge the newest update dumped as a folder beside it
+            (CUSA01234-patch0 beside CUSA01234-app0, PPSA too); an error when there is none
   --patch-rebuild
             with that update: its target is a plain full rebuild (the base's image layout
             not kept), for comparing on a console
@@ -186,6 +190,7 @@ enum Cli {
     Convert {
         request: ConvertRequest,
         password_stdin: bool,
+        merge_update: bool,
     },
     Edit {
         request: ConvertRequest,
@@ -241,6 +246,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut patch_base = None;
     let mut patch_rebuild = false;
     let mut whole_game = false;
+    let mut merge_update = false;
     let mut strip_dlc_emu = false;
     let mut entitlement_key = None;
     let mut password_stdin = false;
@@ -259,6 +265,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--entitlement-key" => entitlement_key = Some(text(value("--entitlement-key")?)?),
             "--patch-rebuild" => patch_rebuild = true,
             "--whole-game" => whole_game = true,
+            "--merge-update" => merge_update = true,
             "--patch-base" => patch_base = Some(PathBuf::from(value("--patch-base")?)),
             "--to" => to = Some(parse_format(&text(value("--to")?)?)?),
             "--inner" => inner = Some(parse_format(&text(value("--inner")?)?)?),
@@ -379,6 +386,14 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             if zstd_unpack && (any_lz4 || format == Format::Lz4) {
                 return Err("--zstd-unpack takes no LZ4 option and not --to lz4".into());
             }
+            if merge_update
+                && (patch_base.is_some() || whole_game || delete_source || !dlc.is_empty())
+            {
+                return Err(
+                    "--merge-update takes no --patch-base, --whole-game, --delete-source or --dlc"
+                        .into(),
+                );
+            }
             // No -o: named in `main` once the archive password is known.
             let output = output.unwrap_or_default();
             Ok(Cli::Convert {
@@ -425,8 +440,10 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     whole_game,
                     strip_dlc_emu,
                     entitlement_key,
+                    dlc_beside: false,
                 },
                 password_stdin,
+                merge_update,
             })
         }
         other => Err(format!("unknown command {other:?}")),
@@ -602,6 +619,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         whole_game: false,
         strip_dlc_emu: false,
         entitlement_key: None,
+        dlc_beside: false,
     }
 }
 
@@ -760,8 +778,25 @@ fn main() -> ExitCode {
         Cli::Convert {
             mut request,
             password_stdin,
+            merge_update,
         } => match archive_password(password_stdin) {
             Ok(password) => {
+                if merge_update {
+                    match ps5_dump_forge_core::update_beside(&request.source) {
+                        Ok(Some(update)) => {
+                            eprintln!("ps5-dump-forge: merging {}", update.display());
+                            let game = std::mem::replace(&mut request.source, update);
+                            request.patch_base = Some(game);
+                        }
+                        Ok(None) => {
+                            return usage_error(&format!(
+                                "--merge-update: no newer update folder of this game beside {}",
+                                request.source.display()
+                            ));
+                        }
+                        Err(e) => return usage_error(&format!("{e:#}")),
+                    }
+                }
                 request.archive_password = password;
                 if request.output.as_os_str().is_empty() && !request.dlc.is_empty() {
                     // DLC packages beside the game.

@@ -75,7 +75,7 @@ export function MakePatch(p: ToolProps) {
     setChanges({ base: source, path });
   };
   const chooseDir = async () => {
-    const d = await pick({ directory: true, title: t.pickOutput, start: dir });
+    const d = await pick({ directory: true, output: true, title: t.pickOutput, start: dir });
     if (d !== null) setDirPicked({ base: source, dir: d });
   };
   const changesDir = changes?.base === source ? changes.path : null;

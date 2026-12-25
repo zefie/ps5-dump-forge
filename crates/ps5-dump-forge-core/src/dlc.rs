@@ -1,7 +1,7 @@
 //! DLC embedded in a game dump, from three traces merged by content id: `dlc_emu.ini`'s `[PSAC]` and `[PSAL]` sections, a DLC's own `sce_sys/param.*` anywhere but the game's own (a `param.sfo` of CATEGORY `ac`, else a content id not the game's), and content-id folders.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
@@ -454,6 +454,69 @@ pub(crate) fn package(
     Ok((Box::new(tree), line, key))
 }
 
+/// A DLC dumped as a folder of its own beside its game (`<content id>-ac`, as it is mounted).
+#[derive(Debug, Clone, Serialize)]
+pub struct DlcFolder {
+    pub content_id: String,
+    pub name: Option<String>,
+    pub path: PathBuf,
+    /// Why no package can be built from it.
+    pub problem: Option<String>,
+}
+
+/// The folder of the DLC `id` beside `game`.
+pub(crate) fn folder_beside(game: &Path, id: &str) -> PathBuf {
+    let game = std::path::absolute(game).unwrap_or_else(|_| game.to_path_buf());
+    game.with_file_name(format!("{id}-ac"))
+}
+
+/// The folders beside `game` named as DLC of `title_id`, by content id.
+pub(crate) fn beside(game: &Path, title_id: &str) -> Vec<DlcFolder> {
+    let entries = (std::path::absolute(game).ok())
+        .and_then(|g| std::fs::read_dir(g.parent()?).ok())
+        .into_iter()
+        .flatten()
+        .flatten();
+    let mut found: Vec<DlcFolder> = entries
+        // Not a link: `file_type` doesn't follow one.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let id = content_id_of(&name).filter(|_| name.ends_with("-ac"))?;
+            (id[7..16] == *title_id).then(|| {
+                let (name, problem) = match folder_facts(&e.path(), &id) {
+                    Ok(name) => (name, None),
+                    Err(e) => (None, Some(format!("{e:#}"))),
+                };
+                DlcFolder {
+                    content_id: id,
+                    name,
+                    path: e.path(),
+                    problem,
+                }
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.content_id.cmp(&b.content_id));
+    found
+}
+
+/// The title of the DLC `id` in the folder `path`, or why it can't be packaged as that DLC.
+fn folder_facts(path: &Path, id: &str) -> anyhow::Result<Option<String>> {
+    let info = crate::inspect::game_info(path, None)?;
+    let Some(json) = info.param_json else {
+        bail!("no readable {PARAM_JSON}");
+    };
+    if info.content_id.as_deref() != Some(id) {
+        bail!("its {PARAM_JSON} is for another content id");
+    }
+    let eboot = path.join("eboot.bin").exists();
+    if ps5upload_fpkg::cnt_write::content_class(&serde_json::to_vec(&json)?, eboot).0 != 0x21 {
+        bail!("it holds a game or an app, not additional content");
+    }
+    Ok(crate::inspect::title_name(&json))
+}
+
 /// Where each of `req.dlc`'s packages goes: (content id, `<output>/<content id>.pkg`).
 pub(crate) fn outputs(req: &ConvertRequest) -> Vec<(String, PathBuf)> {
     (req.dlc.iter())
@@ -469,7 +532,7 @@ pub(crate) fn outputs(req: &ConvertRequest) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Each DLC of `req.dlc` built in turn from the game into the folder `req.output`, as
+/// Each DLC of `req.dlc` built in turn from the game (or its folder beside it) into the folder `req.output`, as
 /// `<content id>.pkg`; one that fails doesn't stop the rest (no rollback: those built stay),
 /// one already there is kept (never replaced), so a Retry builds only what is missing.
 pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> {
@@ -491,13 +554,19 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
             kept.push(format!("kept {}", output.display()));
             continue;
         }
-        let one = ConvertRequest {
+        let mut one = ConvertRequest {
             output,
             dlc: Vec::new(),
+            dlc_beside: false,
             ..req.clone()
         };
         ctx.log(format!("dlc: package {} of {n}: {id}", i + 1));
-        let result = crate::convert::build(&one, ctx, Some(&id));
+        let result = if req.dlc_beside {
+            one.source = folder_beside(&req.source, &id);
+            folder_facts(&one.source, &id).and_then(|_| crate::convert::build(&one, ctx, None))
+        } else {
+            crate::convert::build(&one, ctx, Some(&id))
+        };
         // shortcut: one stage list for the job, so each later package's crumbs start over at scan;
         // a stage list per package would need a per-item stage contract in the UI.
         ctx.fix_stages();

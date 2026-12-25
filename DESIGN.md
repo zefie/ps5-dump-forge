@@ -33,7 +33,7 @@ one brand mark.
 
 ### Palette (kraken-mount's values)
 
-Each `html[data-theme][data-scheme]` block sets the palette (nine schemes, each dark and light); `:root`
+Each `html[data-theme][data-scheme]` block sets the palette (ten schemes, each dark and light); `:root`
 repeats dark + cobalt, the default scheme (`prefs.tsx` `DEFAULTS`, also its fallback for an unknown value),
 until `prefs.tsx` sets the attributes. Two kraken names are renamed because forge already uses them:
 kraken's `--accent-ink` (text on a solid accent) is `--on-accent`, its `--danger-ink` is `--on-danger`.
@@ -64,6 +64,8 @@ kraken's `--accent-ink` (text on a solid accent) is `--on-accent`, its `--danger
 | cobalt | light | `#eef3fb` | `#fafcff` | `#e4ebf6` | `#c9d4e5` | `#0e1626` | `#4f5b70` | `#1c56c4` | `#d4e2fb` |
 | dusk | dark | `#110d18` | `#191422` | `#221c2d` | `#372f44` | `#eee9f4` | `#a198ae` | `#b79bff` | `#2d2148` |
 | dusk | light | `#f4f1f9` | `#fcfbfe` | `#ebe6f3` | `#d4cce2` | `#18121f` | `#5c5368` | `#6a3fc6` | `#e5dbfb` |
+| purple | dark | `#0b070d` | `#1c1121` | `#231629` | `#41304b` | `#f2e8f7` | `#a693b0` | `#b56cff` | `#3a1660` |
+| purple | light | `#f8f1fc` | `#fefbff` | `#f0e5f7` | `#dcc9e8` | `#1c0f24` | `#63516e` | `#8420c9` | `#efd9fd` |
 | rose | dark | `#170c11` | `#201319` | `#2a1b22` | `#402d36` | `#f3e8ec` | `#ab97a0` | `#ff86ad` | `#46182b` |
 | rose | light | `#fbf1f4` | `#fffbfc` | `#f4e6eb` | `#e3cdd5` | `#200f16` | `#6a535c` | `#b4285c` | `#fbd9e5` |
 | sand | dark | `#14110a` | `#1d1911` | `#27221a` | `#3c362b` | `#f1ede4` | `#a59f90` | `#e8c060` | `#3a2e10` |
@@ -76,7 +78,7 @@ kraken's `--accent-ink` (text on a solid accent) is `--on-accent`, its `--danger
 Status colours are shared by the schemes of a theme: dark `--danger #ed756e`, `--warn #f0ba59`,
 `--ok #76cf8a`; light `--danger #ac3031`, `--warn #8a5600`, `--ok #246e3a`.
 
-Settings' scheme swatches (`button.dot` in `.swatches`, nine, cobalt first, wrapping five and four to a
+Settings' scheme swatches (`button.dot` in `.swatches`, ten, cobalt first, wrapping five and five to a
 row) each show their own scheme's accent for the current theme (`.dot[data-scheme]` rules at the top of `styles.css`); the chosen one holds a dot in
 `--on-accent`.
 

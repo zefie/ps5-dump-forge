@@ -300,6 +300,27 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         .then(|| ps5_dump_forge_fpkg::entitlement_key(path))
         .flatten()
         .map(crate::package::hex);
+    // An update merges into a game's folder or image, a PS4 one into its `.pkg` too.
+    let mergeable = !net
+        && !patch
+        && !info.additional_content
+        && !zstd_packed
+        && lz4.as_ref().is_none_or(|f| f.packed.is_none())
+        && match kind {
+            Kind::Archive(_) => false,
+            Kind::Pkg => ps4.is_some(),
+            _ => true,
+        };
+    let update_beside = match (mergeable, &info.title_id, &version) {
+        (true, Some(id), Some(v)) => crate::merge::beside(path, id, v, ps4.is_some()),
+        _ => None,
+    };
+    let dlc_beside = match &info.title_id {
+        Some(id) if !net && !patch && ps4.is_none() && !info.additional_content => {
+            crate::dlc::beside(path, id)
+        }
+        _ => Vec::new(),
+    };
     Ok(Inspection {
         kind: kind.name().to_string(),
         describe: tree.describe(),
@@ -337,6 +358,8 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         ps4_kind: ps4,
         entitlement_key,
         unsigned,
+        update_beside,
+        dlc_beside,
     })
 }
 
@@ -1292,7 +1315,7 @@ fn default_stem(source: &Path, title_id: Option<String>) -> anyhow::Result<Strin
 }
 
 /// The source's title id (and `param.json` where cheap), read as cheaply as each source allows.
-fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result<GameInfo> {
+pub(crate) fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result<GameInfo> {
     let kind = Kind::of(source)?;
     let info = match kind {
         Kind::Archive(_) => archive_info(source, password)?,

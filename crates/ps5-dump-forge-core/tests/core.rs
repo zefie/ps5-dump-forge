@@ -81,6 +81,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         whole_game: false,
         strip_dlc_emu: false,
         entitlement_key: None,
+        dlc_beside: false,
     }
 }
 
@@ -2014,6 +2015,143 @@ fn a_folder_over_its_base_makes_an_update_package() {
     );
 }
 
+/// A PS5 update folder merges into its game's folder or image, and is found beside the game.
+#[test]
+fn an_update_folder_merges_into_its_game() {
+    let root = dir("merge-update");
+    let (src, update) = (
+        root.join("PPSA01234-app0_Game"),
+        root.join("PPSA01234-patch0_Game"),
+    );
+    let param = |v: &str| {
+        format!(
+            r#"{{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-TESTTESTTESTTEST","contentVersion":"{v}"}}"#
+        )
+    };
+    game(&src);
+    write(&src, "sce_sys/param.json", param("01.000.000").as_bytes());
+    write(
+        &update,
+        "sce_sys/param.json",
+        param("01.002.000").as_bytes(),
+    );
+    // Another letter case is the same file, under the game's spelling; `data/empty` gets its first one.
+    write(&update, "DATA/BIG.bin", b"patched");
+    write(&update, "DATA/empty/new.bin", b"added");
+    // Neither an older update nor another game's is taken.
+    let old = root.join("PPSA01234-patch0_Old");
+    write(&old, "sce_sys/param.json", param("00.900.000").as_bytes());
+    let other = root.join("PPSA01234-patch0_Other");
+    let text = param("09.000.000").replace("PPSA01234", "PPSA09999");
+    write(&other, "sce_sys/param.json", text.as_bytes());
+
+    let beside = |p: &Path| ps5_dump_forge_core::inspect(p).unwrap().update_beside;
+    assert_eq!(beside(&src), Some(update.clone()));
+    assert_eq!(beside(&update), None);
+
+    let merge = |base: &Path, format, out: &Path| ConvertRequest {
+        patch_base: Some(base.to_path_buf()),
+        ..request(&update, format, out)
+    };
+    let image = root.join("game.exfat");
+    run(request(&src, Format::Exfat, &image)).1.unwrap();
+    for (name, base) in [("from-folder", &src), ("from-image", &image)] {
+        let out = root.join(name);
+        run(merge(base, Format::Folder, &out)).1.unwrap();
+        let read = |p: &str| std::fs::read(out.join(p)).unwrap();
+        assert_eq!(read("data/big.bin"), b"patched");
+        assert_eq!(read("data/empty/new.bin"), b"added");
+        assert_eq!(
+            read("eboot.bin"),
+            std::fs::read(src.join("eboot.bin")).unwrap()
+        );
+        assert_eq!(read("sce_sys/param.json"), param("01.002.000").as_bytes());
+        let packed = root.join(format!("{name}.pkg"));
+        run(merge(base, Format::Pkg, &packed)).1.unwrap();
+        let found = ps5_dump_forge_core::inspect(&packed).unwrap();
+        assert_eq!(found.version.as_deref(), Some("01.002.000"));
+        assert!(!found.patch);
+    }
+
+    let refused = |req: ConvertRequest, want: &str| {
+        let err = run(req).1.unwrap_err();
+        assert!(err.contains(want), "{err}");
+    };
+    let no = root.join("no");
+    let from = |source: &Path| ConvertRequest {
+        source: source.to_path_buf(),
+        ..merge(&src, Format::Folder, &no)
+    };
+    refused(from(&old), "isn't newer");
+    refused(from(&other), "the update is for PPSA09999");
+    refused(from(&src), "the same folder");
+    refused(
+        merge(&src, Format::Folder, &src.join("in")),
+        "inside the source folder",
+    );
+    let delete = ConvertRequest {
+        delete_source: true,
+        ..merge(&src, Format::Folder, &no)
+    };
+    // Refused before any stage is announced, which `run` insists on.
+    let err = run_hooked(delete, "none", |_, _| {}).unwrap_err();
+    assert!(err.contains("delete option"), "{err}");
+    write(&src, "ampr_assets.index", b"packs");
+    refused(merge(&src, Format::Folder, &no), "unpack it");
+    assert!(!no.exists());
+}
+
+/// DLC folders beside a game are found, and one job packages each; a bad one doesn't stop the rest.
+#[test]
+fn dlc_folders_beside_a_game_are_packaged() {
+    let root = dir("dlc-beside");
+    let (src, out) = (root.join("PPSA01234-app0"), root.join("out"));
+    std::fs::create_dir_all(&out).unwrap();
+    game(&src);
+    let id = |label: &str| format!("UP0000-PPSA01234_00-{label}");
+    let add = |id: &str, own: &str| {
+        let at = root.join(format!("{id}-ac"));
+        let json = format!(
+            r#"{{"titleId":"{}","contentId":"{own}","contentVersion":"01.000.000","localizedParameters":{{"defaultLanguage":"en-US","en-US":{{"titleName":"Pack"}}}}}}"#,
+            &own[7..16]
+        );
+        write(&at, "sce_sys/param.json", json.as_bytes());
+        write(&at, "data/dlc.bin", b"dlc data");
+        at
+    };
+    let (good, bad) = (id("DLC0000000000001"), id("DLC0000000000002"));
+    let at = add(&good, &good);
+    write(&at, "entitlement_key.dat", &[0xAB; 16]);
+    add(&bad, &good);
+    let other = "UP0000-PPSA09999_00-DLC0000000000001";
+    add(other, other);
+
+    let found = ps5_dump_forge_core::inspect(&src).unwrap().dlc_beside;
+    let ids: Vec<_> = found.iter().map(|d| d.content_id.as_str()).collect();
+    assert_eq!(ids, [&good, &bad]);
+    assert_eq!(found[0].name.as_deref(), Some("Pack"));
+    assert!(found[0].problem.is_none() && found[1].problem.is_some());
+
+    let build = |dlc: Vec<String>| {
+        let req = ConvertRequest {
+            dlc,
+            dlc_beside: true,
+            ..request(&src, Format::Pkg, &out)
+        };
+        run_hooked(req, "none", |_, _| {})
+    };
+    let err = build(vec![bad.clone(), good.clone()]).unwrap_err();
+    assert!(err.contains("1 of 2 DLC packages failed"), "{err}");
+    assert!(!out.join(format!("{bad}.pkg")).exists());
+    let pkg = ps5_dump_forge_core::inspect(&out.join(format!("{good}.pkg"))).unwrap();
+    assert!(pkg.additional_content);
+    assert_eq!(pkg.content_id, Some(good.clone()));
+    assert_eq!(pkg.entitlement_key, Some("ab".repeat(16)));
+    assert!(pkg.files.iter().any(|f| f.path == "data/dlc.bin"));
+    // Built already: kept.
+    assert_eq!(build(vec![good]).unwrap().files, 0);
+}
+
 /// `patch_rebuild`: the target is a plain rebuild, the update still opens over its base and carries blocks.
 #[test]
 fn a_rebuilt_update_opens_over_its_base() {
@@ -2076,7 +2214,7 @@ fn workbench_modes_refuse_other_options() {
         ("compare + backport", ConvertRequest { compare: Some(src.clone()), remove_backport: true, ..base() }, reads),
         ("preview + edit", ConvertRequest { recover_metadata: preview(), edits: mkdir(), ..base() }, reads),
         ("preview + unpack", ConvertRequest { recover_metadata: preview(), lz4: Some(ps5_dump_forge_core::Lz4Mode::Unpack), ..base() }, reads),
-        ("patch_base + folder to folder", ConvertRequest { patch_base: Some(src.clone()), ..base() }, "made from a folder over a base"),
+        ("patch_base + folder to folder", ConvertRequest { patch_base: Some(root.join("base.pkg")), ..base() }, "made from a folder over a base"),
         ("patch_rebuild alone", ConvertRequest { patch_rebuild: true, ..base() }, "patch_rebuild goes with"),
         ("leave_out + edit", ConvertRequest { leave_out: vec!["a".into()], edits: mkdir(), ..base() }, left),
         ("leave_out + recovery", ConvertRequest { leave_out: vec!["a".into()], recover_metadata: Some(Default::default()), ..base() }, left),

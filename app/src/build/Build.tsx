@@ -8,13 +8,14 @@ import { basename, classify, Dots, isNas, isWithin, onDeleted, Prose, type Sourc
 import { dateTime, gameTitle, useMessages } from "../i18n";
 import { Icon } from "../icons";
 import { jobType, type Action, type Job } from "../jobs";
-import { getPrefs } from "../prefs";
+import { getPrefs, usePrefs } from "../prefs";
 import { inspectSource } from "../password";
 import { useQueueHeld } from "../queueHeld";
 import { useOutput } from "../target";
 import { backportStep } from "./backport";
+import { dlcBesideStep } from "./dlcBeside";
 import { fromWorkbenchStep } from "./fromWorkbench";
-import { ps4UpdateStep } from "./ps4Update";
+import { ps4UpdateStep, type UpdateState } from "./ps4Update";
 import { asWholeGame, couldBeWhole, ps4WholeStep } from "./ps4Whole";
 import { optionsStep, type OptionsState } from "./options";
 import { packsStep, ResultSlot, type PacksState } from "./packs";
@@ -24,7 +25,7 @@ import type { ToolId } from "../workbench/parts";
 import { useCheck, useHandoff, type Handoff } from "../workbench/store";
 
 /** In screen order: a step reads the facts of those before it. */
-const STEPS: AnyStep[] = [ps4WholeStep, fromWorkbenchStep, ps4UpdateStep, packsStep, backportStep, optionsStep];
+const STEPS: AnyStep[] = [ps4WholeStep, fromWorkbenchStep, ps4UpdateStep, packsStep, dlcBesideStep, backportStep, optionsStep];
 
 const KRAKEN_LEVEL: Record<KrakenLevel, number> = { stored: 0, fast: 1, balanced: 2, smallest: 3 };
 
@@ -139,6 +140,8 @@ function baseCtx(source: string | null, sourceIsImage: boolean, ins: Inspection 
     formatDisabled: () => undefined,
     format: "pkg",
     removeBackport: false,
+    whole: false,
+    merging: false,
     handoff,
   };
 }
@@ -175,6 +178,7 @@ export function Build(props: {
   const bm = useMessages().build;
   const wb = useMessages().workbench;
   const shown = usePeerPath();
+  usePrefs(); // a step's switch kept there (dlcBeside.tsx) changes the summary
   const [source, setSource] = useState<string | null>(null);
   const [sourceIsImage, setSourceIsImage] = useState(false);
   const [ins, setIns] = useState<Inspection | null>(null);
@@ -202,7 +206,8 @@ export function Build(props: {
   );
   const out = useOutput(derived.format, props.jobs, setError, derived.packKind, props.active);
   const fmt = derived.format;
-  const update = (states.ps4update as { update: string | null } | undefined)?.update ?? null;
+  const merge = states[ps4UpdateStep.id] as UpdateState;
+  const update = merge.update;
   const nameSource = update ?? source;
   const ctx: BuildCtx = { ...derived, jobs: props.jobs, out, nameSource, openWorkbench: props.openWorkbench };
 
@@ -448,7 +453,7 @@ export function Build(props: {
   // An unpack's decoded size is known only from the estimate: until then (or if it fails) no figure.
   // Packs are sized as stored raw (core measures them first; a sample can't promise they fit).
   const data = est ? est.logical_bytes : want?.unpack ? undefined : ins?.total_bytes;
-  const needed = ins && data !== undefined ? neededBytes(fmt, inner, Math.max(0, data - left), slack, entries, derived.packKind) : null;
+  const needed = ins && data !== undefined ? neededBytes(fmt, inner, Math.max(0, data - left) + (merge.info?.total_bytes ?? 0), slack, entries, derived.packKind) : null;
   // The panel shows a compressed size but core checks room for the uncompressed one.
   const raw = !!est && est.estimated_bytes < est.logical_bytes * 0.95 && (!!derived.packKind || fmt === "pkg" || fmt === "ffpfsc");
 

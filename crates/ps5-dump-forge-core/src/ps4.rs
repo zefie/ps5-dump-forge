@@ -21,7 +21,7 @@ pub(crate) const WHOLE_GAME_NOT_UPDATE: &str = "the whole game with its update i
 pub(crate) const PKG_ONLY_GAME: &str =
     "only a PS4 game becomes a PS4 package (an add-on goes into a folder)";
 pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on's files go into a folder only";
-pub(crate) const BASE_PKG: &str = "the game for a PS4 update is its .pkg";
+pub(crate) const BASE_GAME: &str = "the game for a PS4 update is its PS4 .pkg, folder or image";
 pub(crate) const KEEP_SOURCE: &str = "a PS4 source isn't deleted: its outputs don't keep every container entry (licence, PlayGo, icons)";
 pub(crate) const NO_FILES: &str = "this PS4 add-on holds no files to convert: it unlocks content in the game (install it with Install)";
 pub(crate) const OPTIONS: &str = "a PS4 game takes no LZ4 or zstd pack, backport, AMPR runtime, metadata, DLC package or DLC strip option";
@@ -294,7 +294,7 @@ pub(crate) fn with_param_json(
     ))
 }
 
-/// `update` merged into `game` (a PS4 game `.pkg`): the game at the update's version.
+/// `update` merged into `game` (a PS4 game's `.pkg`, folder or image): the game at the update's version.
 pub(crate) fn open_merged(
     update: &Path,
     game: &Path,
@@ -306,18 +306,27 @@ pub(crate) fn open_merged(
         update.display(),
         game.display()
     ));
-    let is_game = is_ps4_pkg(game)
-        && ps4_pkg::peek_path(game)
-            .ok()
-            .flatten()
-            .is_some_and(|i| i.kind == Ps4Kind::Game);
-    if !is_game {
-        return Err(preflight_failed(vec![BASE_PKG.into()]));
+    let game_kind = Kind::of(game)?;
+    let fits = match game_kind {
+        Kind::Pkg => {
+            is_ps4_pkg(game)
+                && ps4_pkg::peek_path(game)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|i| i.kind == Ps4Kind::Game)
+        }
+        Kind::Archive(_) => false,
+        // The merge reads its CATEGORY.
+        _ => true,
+    };
+    if !fits {
+        return Err(preflight_failed(vec![BASE_GAME.into()]));
     }
+    crate::convert::refuse_interrupted_edit(game, game_kind)?;
     let kind = Kind::of(update)?;
-    let stamp = SourceStamp::take(update, kind)?.with_parts(&[game.to_path_buf()])?;
+    let stamp = crate::merge::stamp(update, kind, game)?;
     let merged = Ps4Merged::new(
-        open_source(game, Kind::Pkg, ctx.cancel)?,
+        open_source(game, game_kind, ctx.cancel)?,
         open_source(update, kind, ctx.cancel)?,
     )
     .map_err(|e| anyhow::anyhow!("{}: {e}", update.display()))?;
@@ -801,6 +810,28 @@ mod tests {
             run(&request(&pkg, "folder", &back)).unwrap();
             check(&back);
         }
+        // The game as a folder or an image of it, and found beside it.
+        let app = dir.join("CUSA01234-app0");
+        game(&app, "01.00", "gd", &files_v1());
+        let image = dir.join("game.exfat");
+        run(&request(&base, "exfat", &image)).unwrap();
+        for (name, base) in [("app", &app), ("image", &image)] {
+            for (from, source) in [("file", &update), ("dir", &folder)] {
+                let out = dir.join(format!("onto-{name}-{from}"));
+                let mut req = request(source, "folder", &out);
+                req.patch_base = Some(base.clone());
+                run(&req).unwrap();
+                check(&out);
+            }
+        }
+        let beside = dir.join("CUSA01234-patch0");
+        std::fs::rename(&folder, &beside).unwrap();
+        for game in [&app, &base, &image] {
+            let found = crate::inspect_with(game, None).unwrap().update_beside;
+            assert_eq!(found.as_ref(), Some(&beside));
+        }
+        std::fs::rename(&beside, &folder).unwrap();
+
         let mut req = request(&folder, "pkg", &folder.join("in.pkg"));
         req.patch_base = Some(base);
         refused(&req, "is inside the source folder");

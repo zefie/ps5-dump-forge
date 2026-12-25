@@ -8,7 +8,7 @@ import type { KrakenLevel } from "./api";
 import { useMessages } from "./i18n";
 
 export type Theme = "dark" | "light";
-export const SCHEMES = ["cobalt", "abyss", "ember", "moss", "dusk", "rose", "sand", "volt", "mono"] as const;
+export const SCHEMES = ["cobalt", "abyss", "ember", "moss", "dusk", "purple", "rose", "sand", "volt", "mono"] as const;
 export type Scheme = (typeof SCHEMES)[number];
 export type Prefs = {
   theme: Theme;
@@ -18,9 +18,13 @@ export type Prefs = {
   /** Replace a game's ampr_emu with the bundled ampr-emu-ng: sent with every Build request as
    * `replace_ampr_emu` (PLAN.md D1). */
   replaceAmprEmu: boolean;
+  /** Build merges a newer update folder found beside the game opened (`Inspection.update_beside`). */
+  autoMergeUpdate: boolean;
+  /** Build packages the DLC folders beside a game too (`Inspection.dlc_beside`). */
+  buildDlc: boolean;
   /** PS5: list `/user/app` (installed games, read only) among the roots (issue #78). */
   installedGames: boolean;
-  /** Build's output folder: empty keeps the folder of the game opened. */
+  /** The output folder, set in Settings or by the last one picked: empty keeps the folder of the game opened. */
   defaultOutputDir: string;
   /** The folder of the last game opened, so a source picker starts there; empty starts at the drives. */
   lastSourceDir: string;
@@ -29,7 +33,7 @@ export type Prefs = {
 };
 
 const KEY = "forge.ui";
-const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
+const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, autoMergeUpdate: true, buildDlc: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
 
 function load(): Prefs {
   try {
@@ -40,6 +44,8 @@ function load(): Prefs {
       railCollapsed: v.railCollapsed === true,
       advancedOpen: v.advancedOpen === true,
       replaceAmprEmu: v.replaceAmprEmu !== false,
+      autoMergeUpdate: v.autoMergeUpdate !== false,
+      buildDlc: v.buildDlc !== false,
       installedGames: v.installedGames === true,
       defaultOutputDir: typeof v.defaultOutputDir === "string" ? v.defaultOutputDir : "",
       lastSourceDir: typeof v.lastSourceDir === "string" ? v.lastSourceDir : "",

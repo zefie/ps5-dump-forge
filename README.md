@@ -27,6 +27,7 @@ in 12 languages.
 - **Workbench**: **Edit files** changes the files of a game or image, or extracts some from any source. The other tools are **Dump check**, **Compare**, **Languages**, **Restore metadata**, **Make patch**, **Apply patch** and **DLC packages**. The game card shows the cover, title, required firmware, backport firmware (`fakelib/`), embedded DLC and `param.json`, and lists `.part` files left by interrupted jobs.
 - **Connect, transfers and on-the-fly conversion**: another Forge or a NAS (SMB, FTP, NFS), found by **Autodiscovery**, is a source and an output. Convert straight between devices or copy files, with no temporary copy on this one.
 - **Additional content**: a DLC or an update (no `eboot.bin`, a valid `param.json`) is labelled everywhere, can be edited, and converts into a folder or a debug FPKG.
+- **DLC beside a game**: when you build an FPKG of a PS5 game, Build also finds its DLC dumped as folders beside it (`<content id>-ac`) and queues an FPKG for each. A switch turns it off.
 - **Fast**: (and furious).
 
 ## PS4 games
@@ -36,8 +37,12 @@ It converts into a folder, `exfat`, `ffpkg`, `ffpfs` or `ffpfsc`, and **FPKG** b
 from it. A PS4 add-on stays its own package: install it with **Install**. Packs, backport, the AMPR runtime and
 Sony metadata are PS5 only and aren't offered for a PS4 game.
 
-A PS4 update can't be converted alone, since it holds only the files it changed. Merge it into its game's `.pkg` on
-Build's **Apply update** step or with Workbench's **Apply patch**, which also takes an update dumped as a folder.
+A PS4 update can't be converted alone, since it holds only the files it changed. Merge it into its game (a `.pkg`, folder or image) on
+Build's **Apply update** step or with Workbench's **Apply patch**; the update is a `.pkg` or a dumped folder.
+
+An update dumped as a folder merges into its game on PS5 too: into a game folder or image. When you open a game
+such as `CUSA01234-app0`, Build finds a newer `CUSA01234-patch0` beside it and merges it in; remove it on the
+**Apply update** step, or turn this off in Settings. A PS5 patch `.pkg` still needs the base `.pkg` it was made from.
 
 ## Transfers and on-the-fly conversion
 
@@ -182,6 +187,7 @@ Examples (renamed to `ps5-dump-forge`):
 ./ps5-dump-forge convert ~/Games/PPSA01234 --to exfat --full-verify     # check every byte, not a sample
 ./ps5-dump-forge convert Game.part1.rar --to ffpkg --password-stdin     # archive source; password from stdin
 ./ps5-dump-forge convert CUSA01234-update.pkg --patch-base CUSA01234.pkg --to pkg   # a PS4 update merged into its game
+./ps5-dump-forge convert CUSA01234-app0 --merge-update --to pkg   # a game merged with the update folder beside it (CUSA01234-patch0)
 ```
 
 ## Build

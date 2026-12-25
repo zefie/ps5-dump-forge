@@ -143,8 +143,8 @@ function packsFacts(c: DeriveCtx, s: PacksState): Partial<DeriveCtx> {
       packKind: null,
       formats: c.ins?.ps4_kind === "addon" ? ["folder"] : ac ? AC_TARGETS : TARGETS,
       defaultFormat: "pkg",
-      // A folder kept as it is is already a folder; unpacked into one it is a new game folder.
-      formatDisabled: (f) => (f === "folder" && folderSource && mode === "keep" ? msg().convert.alreadyFolder : undefined),
+      // A folder kept as it is is already a folder; unpacked into one or merged with an update it is a new one.
+      formatDisabled: (f) => (f === "folder" && folderSource && mode === "keep" && !c.merging ? msg().convert.alreadyFolder : undefined),
     };
   }
   return {

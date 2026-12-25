@@ -29,6 +29,7 @@
 - **میز کار (<span dir="ltr">Workbench</span>)**: **ویرایش فایل‌ها** (<span dir="ltr">Edit files</span>) فایل‌های یک بازی یا ایمیج را تغییر می‌دهد، یا بخشی از آن‌ها را از هر منبعی استخراج می‌کند. ابزارهای دیگر عبارت‌اند از **بررسی بازی** (<span dir="ltr">Dump check</span>)، **مقایسه** (<span dir="ltr">Compare</span>)، **زبان‌ها** (<span dir="ltr">Languages</span>)، **بازیابی فراداده** (<span dir="ltr">Restore metadata</span>)، **ساخت پچ** (<span dir="ltr">Make patch</span>)، **اعمال پچ** (<span dir="ltr">Apply patch</span>) و **بسته‌های <span dir="ltr">DLC</span>** (<span dir="ltr">DLC packages</span>). کارت بازی تصویر جلد، عنوان، فرم‌ور موردنیاز، فرم‌ور بک‌پورت (<span dir="ltr">`fakelib/`</span>)، <span dir="ltr">DLC</span> تعبیه‌شده و <span dir="ltr">`param.json`</span> را نشان می‌دهد و فایل‌های <span dir="ltr">`.part`</span> باقی‌مانده از کارهای قطع‌شده را فهرست می‌کند.
 - **اتصال، انتقال و تبدیل در حین انتقال**: یک <span dir="ltr">Forge</span> دیگر یا یک <span dir="ltr">NAS</span> (<span dir="ltr">SMB</span>، <span dir="ltr">FTP</span>، <span dir="ltr">NFS</span>) که با **کشف خودکار** (<span dir="ltr">Autodiscovery</span>) پیدا می‌شود، هم منبع است و هم خروجی. مستقیماً بین دستگاه‌ها تبدیل کنید یا فایل‌ها را کپی کنید، بدون ساخت نسخهٔ موقت روی این دستگاه.
 - **محتوای اضافی (<span dir="ltr">Additional content</span>)**: یک <span dir="ltr">DLC</span> یا به‌روزرسانی (بدون <span dir="ltr">`eboot.bin`</span> و با <span dir="ltr">`param.json`</span> معتبر) در همه‌جا برچسب می‌خورد، قابل ویرایش است و به پوشه یا <span dir="ltr">debug FPKG</span> تبدیل می‌شود.
+- **<span dir="ltr">DLC</span> کنار بازی**: هنگام ساخت <span dir="ltr">FPKG</span> یک بازی <span dir="ltr">PS5</span>، زبانهٔ ساخت <span dir="ltr">DLC</span>های دامپ‌شده به‌صورت پوشه در کنار آن (<span dir="ltr">`<content id>-ac`</span>) را هم پیدا می‌کند و برای هرکدام یک <span dir="ltr">FPKG</span> جداگانه در صف می‌گذارد. با یک کلید می‌توان آن را خاموش کرد.
 - **سریع**: (و خشن).
 
 ## بازی‌های <span dir="ltr">PS4</span>
@@ -38,7 +39,9 @@
 محتوای الحاقی (<span dir="ltr">add-on</span>) بازی <span dir="ltr">PS4</span> بستهٔ مستقل خودش باقی می‌ماند: آن را با **نصب** (<span dir="ltr">Install</span>) نصب کنید.
 بسته‌های دارایی، بک‌پورت، محیط اجرایی <span dir="ltr">AMPR</span> و فرادادهٔ <span dir="ltr">Sony</span> مخصوص <span dir="ltr">PS5</span> هستند و برای بازی <span dir="ltr">PS4</span> ارائه نمی‌شوند.
 
-به‌روزرسانی <span dir="ltr">PS4</span> را نمی‌توان به‌تنهایی تبدیل کرد، چون فقط فایل‌هایی را در خود دارد که تغییر داده است. آن را در مرحلهٔ **اعمال به‌روزرسانی** (<span dir="ltr">Apply update</span>) از زبانهٔ ساخت یا با **اعمال پچ** (<span dir="ltr">Apply patch</span>) در میز کار، در <span dir="ltr">`.pkg`</span> بازی خودش ادغام کنید. **اعمال پچ** به‌روزرسانیِ دامپ‌شده به‌صورت پوشه را هم می‌پذیرد.
+به‌روزرسانی <span dir="ltr">PS4</span> را نمی‌توان به‌تنهایی تبدیل کرد، چون فقط فایل‌هایی را در خود دارد که تغییر داده است. آن را در مرحلهٔ **اعمال به‌روزرسانی** (<span dir="ltr">Apply update</span>) از زبانهٔ ساخت یا با **اعمال پچ** (<span dir="ltr">Apply patch</span>) در میز کار، در بازی خودش (<span dir="ltr">`.pkg`</span>، پوشه یا ایمیج) ادغام کنید. **اعمال پچ** به‌روزرسانیِ دامپ‌شده به‌صورت پوشه را هم می‌پذیرد.
+
+به‌روزرسانیِ دامپ‌شده به‌صورت پوشه برای <span dir="ltr">PS5</span> هم در پوشه یا ایمیج بازی ادغام می‌شود. وقتی بازی‌ای مانند <span dir="ltr">`CUSA01234-app0`</span> را باز می‌کنید، زبانهٔ ساخت <span dir="ltr">`CUSA01234-patch0`</span> جدیدتر را کنار آن پیدا و ادغام می‌کند؛ می‌توانید آن را در مرحلهٔ **اعمال به‌روزرسانی** حذف کنید یا این کار را در تنظیمات خاموش کنید. پچ <span dir="ltr">`.pkg`</span> در <span dir="ltr">PS5</span> همچنان به <span dir="ltr">`.pkg`</span> پایه‌ای نیاز دارد که از آن ساخته شده است.
 
 ## انتقال و تبدیل در حین انتقال
 
@@ -148,6 +151,7 @@
 ./ps5-dump-forge convert ~/Games/PPSA01234 --to exfat --full-verify     # check every byte, not a sample
 ./ps5-dump-forge convert Game.part1.rar --to ffpkg --password-stdin     # archive source; password from stdin
 ./ps5-dump-forge convert CUSA01234-update.pkg --patch-base CUSA01234.pkg --to pkg   # a PS4 update merged into its game
+./ps5-dump-forge convert CUSA01234-app0 --merge-update --to pkg   # a game merged with the update folder beside it (CUSA01234-patch0)
 ```
 
 </div>

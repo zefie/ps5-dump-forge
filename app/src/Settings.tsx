@@ -146,6 +146,21 @@ export function Settings(props: { shown: boolean }) {
             <span className="switch-track" aria-hidden="true" />
           </span>
         </label>
+        <label className="settings-row">
+          <span className="settings-text">
+            <span className="settings-label">{S.autoMergeUpdate}</span>
+            <span className="muted hint">{S.autoMergeUpdateHint}</span>
+          </span>
+          <span className="switch">
+            <input
+              type="checkbox"
+              className="visually-hidden"
+              checked={prefs.autoMergeUpdate}
+              onChange={(e) => setPrefs({ autoMergeUpdate: e.target.checked })}
+            />
+            <span className="switch-track" aria-hidden="true" />
+          </span>
+        </label>
         {ps5 && (
           <label className="settings-row">
             <span className="settings-text">
@@ -173,7 +188,7 @@ function OutputCard() {
   const S = useMessages().settings;
   const prefs = usePrefs();
   const choose = async () => {
-    const dir = await pick({ directory: true, title: S.outputDirChoose, start: prefs.defaultOutputDir || undefined, devices: true });
+    const dir = await pick({ directory: true, output: true, title: S.outputDirChoose, start: prefs.defaultOutputDir || undefined, devices: true });
     if (dir !== null) setPrefs({ defaultOutputDir: dir });
   };
   return (

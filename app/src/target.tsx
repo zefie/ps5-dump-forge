@@ -19,7 +19,7 @@ import {
 import { useConnectState } from "./useConnectState";
 import { msg, useMessages } from "./i18n";
 import { getNaming, render, subscribeNaming, template } from "./naming";
-import { getPrefs } from "./prefs";
+import { getPrefs, setPrefs } from "./prefs";
 import type { Job } from "./jobs";
 
 const HOMEBREW = "/data/homebrew";
@@ -262,9 +262,14 @@ export function useOutput(
       const t = msg().target;
       const title = FOLDER_FORMATS.includes(format) ? t.extractInto : t.saveInto;
       // Opens at the output's folder; a peer takes any output, an FTP server all but an fpkg.
-      const dir = await pick({ directory: true, title, start: outDir.current || undefined, devices: true });
+      // The source's own folder is only the fallback, not a choice: there the output's last browse is the better start.
+      const chosen = outDir.current === getPrefs().defaultOutputDir || outDir.current !== sourceDir(src);
+      const start = (chosen && outDir.current) || undefined;
+      const dir = await pick({ directory: true, output: true, title, start, devices: true });
       if (dir === null || choice !== choiceSeq.current) return;
       outDir.current = dir;
+      // Kept for the next game and the next run; Settings clears it.
+      setPrefs({ defaultOutputDir: dir });
       if (!generate && name) {
         outputSeq.current++;
         setOutput(joinPath(dir, name));

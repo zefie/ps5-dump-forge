@@ -33,7 +33,7 @@ export function Dlc(p: ToolProps) {
 
   const header = <ToolHeader tool="dlc" ins={ins} source={source} onBack={p.back} onPick={p.pick} />;
   const choose = async () => {
-    const to = await pick({ directory: true, title: t.pickTitle, start: dir || undefined, devices: true });
+    const to = await pick({ directory: true, output: true, title: t.pickTitle, start: dir || undefined, devices: true });
     if (to !== null) setPicked(to);
   };
   const build = async () => {

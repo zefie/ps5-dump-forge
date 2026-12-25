@@ -107,6 +107,7 @@ fn request(source: &Path, format: Format, output: &Path, inner: Option<Format>) 
         whole_game: false,
         strip_dlc_emu: false,
         entitlement_key: None,
+        dlc_beside: false,
     }
 }
 

@@ -39,6 +39,7 @@ mod library;
 mod library_roots;
 mod listing;
 mod lz4;
+mod merge;
 mod metadata;
 pub mod net;
 mod nfs;
@@ -60,7 +61,7 @@ mod verify;
 mod win;
 
 pub use delete::DeleteError;
-pub use dlc::Dlc;
+pub use dlc::{Dlc, DlcFolder};
 
 /// Where a DLC job ([`ConvertRequest::dlc`]) writes: each `<output>/<content id>.pkg`.
 pub fn dlc_outputs(req: &ConvertRequest) -> Vec<PathBuf> {
@@ -298,8 +299,9 @@ pub struct ConvertRequest {
     pub leave_out: Vec<String>,
     /// With a LIH patch `.pkg` as the source: the package it was made from, so the whole
     /// updated game is converted. With a PS4 update (`.pkg` or folder) as the source: its PS4 game
-    /// `.pkg`, merged. With any other folder as the source and `format: Pkg`: the Forge-built
-    /// base `.pkg` the folder's files are an update of (an update package, LIH, is made).
+    /// (`.pkg`, folder or image), merged. With a PS5 update folder as the source: its game's folder
+    /// or image, merged; or, with `format: Pkg`, the Forge-built base `.pkg` the folder's files are
+    /// an update of (an update package, LIH, is made).
     #[serde(default)]
     pub patch_base: Option<PathBuf>,
     /// With a folder over `patch_base`: the update's target is a plain full rebuild (the base's
@@ -317,6 +319,9 @@ pub struct ConvertRequest {
     /// licence.
     #[serde(default)]
     pub entitlement_key: Option<String>,
+    /// With [`Self::dlc`]: the ids are folders beside the source ([`Inspection::dlc_beside`]), not its `dlc_emu.ini`'s.
+    #[serde(default)]
+    pub dlc_beside: bool,
     /// For an archive source that needs one. Never serialized.
     #[serde(default, skip_serializing)]
     pub archive_password: Option<ArchivePassword>,
@@ -732,6 +737,10 @@ pub struct Inspection {
     pub entitlement_key: Option<String>,
     /// Plain ELF executables, not fake-signed SELF; a conversion signs them.
     pub unsigned: Vec<String>,
+    /// A newer update of this game dumped as a folder beside it ([`update_beside`]).
+    pub update_beside: Option<PathBuf>,
+    /// This PS5 game's DLC dumped as folders beside it.
+    pub dlc_beside: Vec<DlcFolder>,
 }
 
 /// What an archive source is.
@@ -811,6 +820,12 @@ pub fn inspect(path: &Path) -> anyhow::Result<Inspection> {
 /// or [`ARCHIVE_PASSWORD_WRONG`] for one missing or wrong.
 pub fn inspect_with(path: &Path, password: Option<&str>) -> anyhow::Result<Inspection> {
     inspect::inspect(path, password)
+}
+
+/// The newest update folder beside a local game (`CUSA01234-patch0...` beside `CUSA01234-app0...`) that can be
+/// merged into it: a [`ConvertRequest`] whose source it is and whose `patch_base` is `game`.
+pub fn update_beside(game: &Path) -> anyhow::Result<Option<PathBuf>> {
+    Ok(inspect::inspect(game, None)?.update_beside)
 }
 
 /// The bytes free on the volume holding the folder `dir`, on any device; `None` when unknown.

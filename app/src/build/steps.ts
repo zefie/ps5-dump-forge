@@ -30,6 +30,10 @@ export interface DeriveCtx {
   /** `lz4`: LZ4's packed folder. */
   format: Format;
   removeBackport: boolean;
+  /** The source is marked as an update but taken as the whole game (ps4Whole.tsx). */
+  whole: boolean;
+  /** An update is merged into the source: the request's source is the update. */
+  merging: boolean;
   /** What Workbench's Languages sent for this source. */
   handoff: Handoff | null;
 }

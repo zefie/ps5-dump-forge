@@ -19,7 +19,7 @@ export interface OptionsState {
 }
 
 /** A NAS's game can't be deleted from here; a patch can't be converted at all; a stripped DLC's data lives only in the source. */
-const deletes = (c: DeriveCtx, s: OptionsState) => s.deleteSource && !!c.source && !isNas(c.source) && !c.ins?.patch && !c.ins?.ps4_kind && !strips(c, s);
+const deletes = (c: DeriveCtx, s: OptionsState) => s.deleteSource && !!c.source && !isNas(c.source) && !c.ins?.patch && !c.ins?.ps4_kind && !c.merging && !strips(c, s);
 
 /** Sony's metadata goes into the output of any source but a patch (which isn't converted). */
 const restorable = (c: DeriveCtx) => !!c.ins && !c.ins.patch && !c.ins.ps4_kind;
@@ -77,7 +77,7 @@ export const optionsStep = defineStep<OptionsState>({
           <RecToggle label={mm.label} checked={state.restoreMetadata} onChange={(on) => set({ restoreMetadata: on })} tip={mm.buildHint} />
         )}
         {strippable(ctx) && <Toggle label={bm.stripDlcEmu} checked={state.stripDlcEmu} onChange={(on) => set({ stripDlcEmu: on })} tip={bm.stripDlcEmuHint} />}
-        {!ctx.ins?.patch && !ctx.ins?.ps4_kind && (
+        {!ctx.ins?.patch && !ctx.ins?.ps4_kind && !ctx.merging && (
           <Toggle
             className="delete-source"
             label={t.deleteSource}

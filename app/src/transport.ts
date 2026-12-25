@@ -20,7 +20,9 @@ export interface PickOptions {
   /** File mode: the extensions offered (without the dot); missing: every file. */
   extensions?: string[];
   folderToo?: boolean;
-  /** Else where the last browse ended. */
+  /** Browses for where a job writes: remembers its last folder apart from the pickers of sources. */
+  output?: boolean;
+  /** Else where the last browse of its kind (`output` or not) ended. */
   start?: string;
   /** http build: the saved NAS devices are roots too. */
   nas?: boolean;

@@ -598,9 +598,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   package is built as it is (emulator, `dlc_emu.ini` and `addcontN` kept) unless `ConvertRequest.strip_dlc_emu` (CLI `--strip-dlc-emu`; FPKG of a game only, else a preflight finding; Build's **Leave out the DLC emulator**, shown with `dlc_emu.ini` DLC, on by default; `dlc::strip_emu`): `dlc_emu.ini`, root `fakelib/` and `fakelib2/` `libSceAppContent`, `libSceNpEntitlementAccess` and `libSceGameUpdate` (`.sprx`/`.prx`) and the data folders of the DLC `dlc::package` packages are left out, one log line lists them; refused with `delete_source` (the source holds the only copy of that DLC data; Build turns Delete the source off while it's on, `deleteSourceStrip`). Workbench's DLC packages tool (`workbench/Dlc.tsx`; it was Build's DLC step, `build/dlc.tsx`, gone): the picked game's buildable DLC
   (`Dlc.section`), each checked by default, an output folder (beside the game, or picked) with its free space, a closing card whose
   **Build N packages** starts this one job (FPKG; no password for a locked archive, its job fails saying so). Build keeps no DLC step:
-  an FPKG build of a game with DLC links the tool: a warn Summary line while the DLC are left out (`bm.dlcLeftOut`), else a note (`bm.dlcMoved`); `BuildStep.extraJobs` stays in the contract, unused. Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
+  an FPKG build of a game with DLC links the tool: a warn Summary line while the DLC are left out (`bm.dlcLeftOut`), else a note (`bm.dlcMoved`); `BuildStep.extraJobs` is the DLC folders' (below). Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
   `<content id>.pkg` is kept and logged, never replaced, so a Retry builds only the missing ones. The job reserves
   only its packages and their `.part`s (`dlc_outputs`, also the server's running parts), not the output folder.
+  DLC folders beside a PS5 game (`<content id>-ac`, as ps5-app-dumper leaves them; `dlc::beside`, `Inspection.dlc_beside`, with why one can't
+  be packaged: no `param.json`, another content id, a game's classes): `ConvertRequest.dlc_beside` makes `dlc`'s ids those folders. Build's step
+  queues that one job (`extraJobs`) into the output folder before the game's. PS4 ones aren't listed (no writer for an add-on).
   A UTF-8 BOM before the ini's first section is dropped; a `[PSAC]` folder's own `param.json` naming another
   content id, `applicationCategoryType` or `applicationDrmType` (the builder's game classes) is refused.
   ponytail: a DLC folder inside the game's LZ4 or zstd packs isn't seen (the raw listing is read).
@@ -689,13 +692,13 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   the rail names it; Queue's title is gone too, its counts lead its head). Every screen stays mounted (a half-filled
   form survives a switch); `#connect` opens Connect, else Build. Its foot: the Connect status (a button that opens
   Connect), the web build's offline tag, Stop (web build only; always asks first, even with no job running) and GitHub. kraken-mount's themes (`prefs.tsx`, `<html data-theme data-scheme>`): dark and
-  light, each in nine schemes: cobalt (the default, also for an unknown value), abyss, ember, moss, dusk, rose,
+  light, each in ten schemes: cobalt (the default, also for an unknown value), abyss, ember, moss, dusk, purple, rose,
   sand, volt and mono; Forge's tokens are mapped onto them in `styles.css` (ponytail: light-theme
   contrast not measured).
 - Build (by user decision, Convert and Pack merged; `app/src/build/`): Source (no findings on its card: each is a Summary line, a blocking one a "Can't build" note; a source
   that can't be read, or that reads as no game (no title, no title ID: `inspectSource` throws its findings), an
   error card with Pick; a packed game's `zstd`/`LZ4` tag after its kind pill on every game card), then the steps in `STEPS`
-  (`Build.tsx`: `ps4WholeStep` (`ps4Whole.tsx`, first, only for a PS4 folder, image or archive with CATEGORY `gp`: a switch, off by default, that sends `whole_game`; on, the later steps see a PS4 game (`asWholeGame`)), `fromWorkbenchStep` (From Workbench, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: only for a local PS4 game `.pkg`, an optional update `.pkg` merged through `patch_base`; while one is picked the generated name is made from the update (`BuildCtx.nameSource`: its version; folder and a typed name kept)), `packsStep` (Target), `backportStep` (Backport), `optionsStep` (Options); no DLC step (Workbench's); no step numbers), then
+  (`Build.tsx`: `ps4WholeStep` (`ps4Whole.tsx`, first, only for a PS4 folder, image or archive with CATEGORY `gp`: a switch, off by default, that sends `whole_game`; on, the later steps see a PS4 game (`asWholeGame`)), `fromWorkbenchStep` (From Workbench, only with a hand-off), `ps4UpdateStep` (`ps4Update.tsx`, Apply update: for a local PS4 game (`.pkg`, folder or image) an update `.pkg` or folder, for a local unpacked PS5 game folder or image an update folder, merged through `patch_base`; `Inspection.update_beside` is taken by itself while Settings' `autoMergeUpdate` is on, once per source; with one, no Delete the source (`DeriveCtx.merging`); while one is picked the generated name is made from the update (`BuildCtx.nameSource`: its version; folder and a typed name kept)), `packsStep` (Target), `dlcBesideStep` (`dlcBeside.tsx`, DLC beside the game: FPKG target only; a switch kept in `forge.ui` as `buildDlc`, on by default), `backportStep` (Backport), `optionsStep` (Options); no `dlc_emu.ini` DLC step (Workbench's); no step numbers), then
   the summary, the space line and one button, in a bar that sticks to the bottom with the output name (`.build-bar`). `steps.ts` is the
   contract (`BuildStep`, `defineStep`): `available`, `context` (facts for the later steps, `DeriveCtx`),
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
@@ -1019,9 +1022,14 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into anything but a folder, `--to pkg` of an update or add-on,
   a PS4 `.pkg` edited in place (Edit files rebuilds a PS4 game's `.pkg`: the edited tree through `ps4::package` with `in_place`,
   read back, then `Part::replace`d over the source; its Kraken level maps to zlib as Build's; `ps4::package_check` is `edit_check`'s rebuild half for it),
-  a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source (a `.pkg`, or a folder on this device whose `param.sfo` CATEGORY is `gp`: `ps4::is_update`) and the game's local `.pkg` as the base (`BASE_PKG`: a folder or image base is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. A `param.sfo` Forge writes for a PS4 game (the merge's, a plain conversion's into a folder or image (`ps4::with_param_json`, log `PS4: blanked malformed ...`), the PS4 package writer's) has each
+  a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source (a `.pkg`, or a folder on this device whose `param.sfo` CATEGORY is `gp`: `ps4::is_update`) and the game's local `.pkg`, folder or image as the base (`BASE_GAME`: an archive or anything else is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. A `param.sfo` Forge writes for a PS4 game (the merge's, a plain conversion's into a folder or image (`ps4::with_param_json`, log `PS4: blanked malformed ...`), the PS4 package writer's) has each
   `SERVICE_ID_ADDCONT_ADD_n` that is neither empty nor `AA9999-AAAA99999_00` blanked in place, zero-filled (issue #124: ps4mount's
   `sfo_check` refuses it, and line breaks there powered a console off; vendor patch 0035); a merge logs the blanked keys. The PS4 package reports the `.pkg` stages (check, plan, compress = image write (compressed: the blocks zlib'd, then copied down signed and encrypted, both passes on one bar, the compress pass its first half), write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
+  Update folders (core `merge.rs`): a PS5 update folder as the source with its game's local folder or image as `patch_base` is merged too
+  (`open_ps5`; over a `.pkg` it is Make patch): same title id, a newer `contentVersion`, no LZ4 or zstd packs on either side (a loose file
+  would lose to the pack's old copy), paths matched in any letter case and kept in the game's spelling. An update and its game may not nest,
+  nor the output be in either. `merge::beside` (`Inspection.update_beside`, CLI `--merge-update`): the newest `<title id>-patch*` folder
+  beside the game that is for it and newer. `leave_out` goes with a merge, `delete_source` doesn't. A LIH patch `.pkg` still needs its base `.pkg`.
   Whole game (issue #135, by user decision a switch, never a guess): a game dumped with its update installed says CATEGORY `gp` like
   an update alone, so the user says which it is (`ConvertRequest.whole_game`, CLI `--whole-game`, Build's switch): a PS4 folder, image or
   archive is wrapped in the vendored `Ps4WholeGame` (CATEGORY `gd`, nothing else changed) and converted as a game; refused with a `.pkg`,
@@ -1287,7 +1295,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   stalled root's thread is left running), a root listed only when opened. A source is one **[disc] Pick** button (by user request; Build, Edit) in the
   `folderToo` mode: a file click picks an image or archive, "Choose this folder" a game folder, told apart
   by extension. Rows: at most 2,000 shown, one Tab stop, arrows move; multi-select's button reads
-  "Choose N files"; a picker starts where the last browse ended (kept until the page closes); the first source pick since
+  "Choose N files"; a picker starts where the last browse ended (kept until the page closes; a folder gone since, as a source deleted once built: the nearest one left inside a root, on another device only one up, else the drives); the first source pick since
   the page loaded starts at the last game's folder (`lastSourceDir`).
   Pickers show this device's bookmark chips and toggle on its tab (issue #76: with no device paired no other place pins one). **Bookmarks** (issue #18; the
   pickers' old shortcuts, renamed by user decision; `bookmarks.tsx`, `devices.css`): toggled on the Transfer screen's panes, the File explorer and this device's picker tab. A
@@ -1611,10 +1619,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   FPKG is labelled `FPKG`; its files, the `Format`/`Kind` id and the CLI flag stay `pkg`. Format copy and
   format copy follow ShadowMountPlus 1.7's README and release notes. The page's QR code lives on the Connect screen (web build).
 - Settings (the last screen, `app/src/Settings.tsx`; by user decision): **Appearance** (theme dark /
-  light, colour scheme (nine swatches, cobalt first), the UI language select: System + each language), **Advanced**
+  light, colour scheme (ten swatches, cobalt first), the UI language select: System + each language), **Advanced**
   ("Always show advanced options": every Build fold open; the bundled ampr-emu-ng's version, from the session's
   `bundled_ng_version`, Tauri `bundled_ng_version`; "Replace ampr_emu with ampr-emu-ng", on by default, sent as
-  `replace_ampr_emu`; on the PS5 "Show installed games", off by default: Roots above), **Output** (Build's default output folder, `defaultOutputDir`: empty, or a local one that is gone, is the
+  `replace_ampr_emu`; "Merge the update beside a game" (`autoMergeUpdate`), on by default; on the PS5 "Show installed games", off by default: Roots above), **Output** (the output folder, `defaultOutputDir`, set here or by the last one picked (`useOutput.choose`); the output pickers (`PickOptions.output`) keep their last browsed folder apart from the source ones: empty, or a local one that is gone, is the
   game's folder (an installed game's `/data/homebrew`)), **Output names** (issue #33; the naming template, below) and, on the PS5 web build, the
   saved job-end notification switch.
 - UI languages: English (the fallback), Russian, Simplified Chinese (`zh`), German, Spanish, French,
@@ -1848,6 +1856,7 @@ cargo run -p ps5-dump-forge-cli -- convert <game_dir> --to pkg --strip-dlc-emu  
 cargo run -p ps5-dump-forge-cli -- convert <dlc_folder> --to pkg --entitlement-key <32 hex>   # additional content's licence carries the key
 cargo run -p ps5-dump-forge-cli -- convert <patch.pkg> --patch-base <base.pkg> --to folder   # a LIH patch applied to its base (any target)
 cargo run -p ps5-dump-forge-cli -- convert <update.pkg> --patch-base <game.pkg> --to pkg|folder|exfat|...   # a PS4 update merged into its game (pkg: a PS4 package)
+cargo run -p ps5-dump-forge-cli -- convert <game_dir> --merge-update --to pkg|folder|...   # merged with the update folder beside it (PS4 or PS5)
 cargo run -p ps5-dump-forge-cli -- convert <patch_folder> --patch-base <base.pkg> --to pkg [--patch-rebuild] [-o <x.pkg>]   # an update (LIH) of a Forge-built base + folder
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --restore-metadata [--metadata-url <version.xml|manifest.json|_sc.pkg>] [--original-runtime]   # needs the internet
 cargo run -p ps5-dump-forge-cli -- edit <game_or_image> --add <file>:<game path> [--delete|--mkdir <path>] [--rename a:b] [--rebuild] [--check]

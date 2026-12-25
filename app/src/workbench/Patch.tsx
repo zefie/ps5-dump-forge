@@ -7,7 +7,7 @@ import { BChip, formatIcon } from "../build/packs";
 import { KrakenLevelField } from "../build/fields";
 import { size, TARGETS } from "../build/formats";
 import type { SummaryLine } from "../build/steps";
-import { dirname, isNetwork, kindLabel, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
+import { dirname, IMAGE_EXTENSIONS, isNetwork, kindLabel, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
 import { gameTitle, useMessages } from "../i18n";
 import { Icon } from "../icons";
 import { getPrefs } from "../prefs";
@@ -61,7 +61,7 @@ export function Patch(p: ToolProps) {
     );
 
   const chooseBase = async () => {
-    const path = await pick({ directory: false, title: ps4 ? t.ps4PickTitle : t.pickTitle, extensions: ["pkg"], start: dirname(source) });
+    const path = await pick({ directory: false, folderToo: ps4, title: ps4 ? t.ps4PickTitle : t.pickTitle, extensions: ps4 ? IMAGE_EXTENSIONS : ["pkg"], start: dirname(source) });
     if (path === null) return;
     picked.current = path;
     setError(null);

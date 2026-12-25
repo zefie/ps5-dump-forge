@@ -20,7 +20,7 @@ export const ps4WholeStep = defineStep<{ on: boolean }>({
   title: () => msg().build.ps4WholeTitle,
   initial: { on: false },
   available: (c) => couldBeWhole(c.ins),
-  context: (c, s) => (s.on ? { ins: asWholeGame(c.ins!) } : {}),
+  context: (c, s) => (s.on ? { ins: asWholeGame(c.ins!), whole: true } : {}),
   onSource: () => ({ on: false }),
   fromRequest: (r) => ({ on: !!r.whole_game }),
   Body: function Body({ state, set }) {
