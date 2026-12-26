@@ -1426,6 +1426,9 @@ const en = {
     fastVerify: "Fast verification: every structure checked, a sample of the data read back.",
     fullVerify: "Full verification: every byte is read back.",
     deleted: "The source is deleted after a successful build. No undo.",
+    deletedUpdate: "The update is deleted too, with the game.",
+    deletedDlc: "Each DLC folder is deleted too once its package is built.",
+    deletedPs4Pkg: "The PS4 .pkg's licence, PlayGo data and icons may not be in the output: deleting the source loses them.",
     // backport.tsx
     zstdBackport:
       "This game's assets are ZSTD packed and its ZSTD index lists the backport: build it once with Packs: None, then remove the backport.",

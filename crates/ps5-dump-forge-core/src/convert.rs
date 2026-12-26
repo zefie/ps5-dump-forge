@@ -763,7 +763,7 @@ fn patch_base_refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static
              PS5 update folder as the source",
         );
     }
-    let other = other_modes(req) || !req.leave_out.is_empty() && !merges || req.delete_source;
+    let other = other_modes(req) || (!req.leave_out.is_empty() || req.delete_source) && !merges;
     other.then_some(
         "a patch is applied to its base by a conversion only: no edit, extract, transfer, \
          install, DLC, metadata recovery, check, compare, leave-out or delete option",
@@ -883,7 +883,8 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
             || req.install.is_some()
             || req.recover_metadata.is_some()
             || req.restore_metadata
-            || req.delete_source
+            // A `dlc_emu.ini` DLC is read from the game; a folder beside it is its own source.
+            || req.delete_source && !req.dlc_beside
             || req.remove_backport
             || req.lz4.is_some()
             || req.zstd_pack
@@ -979,26 +980,25 @@ pub(crate) fn build(
         refuse_interrupted_edit(&req.source, kind)?;
         // Stamped before the open: a change after this point, however early, fails the publish.
         let (source, stamp) = match kind {
-            Kind::Folder if req.delete_source => {
+            Kind::Folder if req.delete_source && req.patch_base.is_none() => {
                 let stamp = SourceStamp::take(&req.source, kind)?;
                 let (tree, listing) = FolderListing::open(&req.source, ctx.cancel)?;
                 let read = ReadSource::Folder(req.source.clone(), listing);
-                *ctx.read.borrow_mut() = Some(read);
+                *ctx.read.borrow_mut() = vec![read];
                 (tree, stamp)
             }
-            _ if merged => {
-                crate::ps4::open_merged(&req.source, req.patch_base.as_deref().unwrap(), ctx)?
-            }
+            _ if merged => crate::ps4::open_merged(req, req.patch_base.as_deref().unwrap(), ctx)?,
             Kind::Folder if req.patch_base.is_some() => {
-                crate::merge::open_ps5(&req.source, req.patch_base.as_deref().unwrap(), ctx)?
+                crate::merge::open_ps5(req, req.patch_base.as_deref().unwrap(), ctx)?
             }
             Kind::Pkg if req.patch_base.is_some() => {
                 open_patched(&req.source, req.patch_base.as_deref().unwrap())?
             }
             _ => open_stamped(&req.source, kind, req.archive_password.as_ref(), ctx)?,
         };
-        if req.delete_source && kind != Kind::Folder {
-            *ctx.read.borrow_mut() = Some(ReadSource::File(stamp.clone()));
+        // A merge recorded its update and its game as it opened them.
+        if req.delete_source && kind != Kind::Folder && req.patch_base.is_none() {
+            *ctx.read.borrow_mut() = vec![ReadSource::File(stamp.clone())];
         }
         (source, stamp)
     };

@@ -2089,13 +2089,28 @@ fn an_update_folder_merges_into_its_game() {
         merge(&src, Format::Folder, &src.join("in")),
         "inside the source folder",
     );
-    let delete = ConvertRequest {
+    // Delete the source: the update and its game both go, and nothing beside them.
+    let (game2, update2) = (root.join("del-game"), root.join("del-update"));
+    game(&game2);
+    write(&game2, "sce_sys/param.json", param("01.000.000").as_bytes());
+    write(
+        &update2,
+        "sce_sys/param.json",
+        param("01.002.000").as_bytes(),
+    );
+    let out = root.join("del-out");
+    let report = run(ConvertRequest {
+        source: update2.clone(),
         delete_source: true,
-        ..merge(&src, Format::Folder, &no)
-    };
-    // Refused before any stage is announced, which `run` insists on.
-    let err = run_hooked(delete, "none", |_, _| {}).unwrap_err();
-    assert!(err.contains("delete option"), "{err}");
+        ..merge(&game2, Format::Folder, &out)
+    });
+    let report = report.1.unwrap();
+    for gone in [&update2, &game2] {
+        let line = format!("source deleted: {}", gone.display());
+        assert!(report.checks.contains(&line), "{:?}", report.checks);
+        assert!(!gone.exists());
+    }
+    assert!(out.join("eboot.bin").is_file() && src.exists() && update.exists());
     write(&src, "ampr_assets.index", b"packs");
     refused(merge(&src, Format::Folder, &no), "unpack it");
     assert!(!no.exists());
@@ -2149,7 +2164,30 @@ fn dlc_folders_beside_a_game_are_packaged() {
     assert_eq!(pkg.entitlement_key, Some("ab".repeat(16)));
     assert!(pkg.files.iter().any(|f| f.path == "data/dlc.bin"));
     // Built already: kept.
-    assert_eq!(build(vec![good]).unwrap().files, 0);
+    assert_eq!(build(vec![good.clone()]).unwrap().files, 0);
+
+    // Delete the source: only a folder whose package this job built goes, also when another one fails.
+    let delete = |dlc: Vec<String>| {
+        let req = ConvertRequest {
+            dlc,
+            dlc_beside: true,
+            delete_source: true,
+            ..request(&src, Format::Pkg, &out)
+        };
+        run_hooked(req, "none", |_, _| {})
+    };
+    let at = |id: &str| root.join(format!("{id}-ac"));
+    let (third, fourth) = (id("DLC0000000000003"), id("DLC0000000000004"));
+    add(&third, &third);
+    add(&fourth, &fourth);
+    delete(vec![bad.clone(), third.clone()]).unwrap_err();
+    assert!(!at(&third).exists() && at(&bad).exists());
+    assert!(out.join(format!("{third}.pkg")).is_file());
+    let report = delete(vec![good.clone(), fourth.clone()]).unwrap();
+    let line = format!("source deleted: {}", at(&fourth).display());
+    assert!(report.checks.contains(&line), "{:?}", report.checks);
+    assert!(!at(&fourth).exists() && at(&good).exists() && src.exists());
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// `patch_rebuild`: the target is a plain rebuild, the update still opens over its base and carries blocks.

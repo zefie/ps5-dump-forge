@@ -285,6 +285,9 @@ pub struct ConvertRequest {
     pub restore_metadata: bool,
     /// For a conversion or a pack/unpack: delete the source once the job is done, as
     /// [`Jobs::delete_path`] deletes; the outcome is one line in [`JobReport::checks`].
+    /// An update merged into its game ([`Self::patch_base`]): both go, a line each.
+    /// With [`Self::dlc_beside`]: each DLC folder whose package was built, never the game; one
+    /// that failed or whose package was there already stays.
     #[serde(default)]
     pub delete_source: bool,
     /// A dump check job: every file read, findings in [`JobReport::dump_check`]; nothing written.

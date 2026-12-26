@@ -434,6 +434,8 @@ impl Inner {
         };
         // Its turn came (or it was refused) now: the report's start.
         let started_at_ms = epoch_ms();
+        // The DLC folders whose packages are built, also when another one's failed.
+        let dlc_read = RefCell::new(Vec::new());
         let result = admitted.and_then(|()| {
             // U8: auto rest mode waits while the job runs.
             let _awake = crate::awake();
@@ -442,7 +444,9 @@ impl Inner {
             let mut ctx = Ctx::new(job, &self.emit, cancel);
             ctx.shared_cancel = Some(shared.clone());
             ctx.replace_guard = Some(&guard);
-            match catch_unwind(AssertUnwindSafe(|| crate::convert::run(request, &ctx))) {
+            let ran = catch_unwind(AssertUnwindSafe(|| crate::convert::run(request, &ctx)));
+            dlc_read.replace(ctx.dlc_read.take());
+            match ran {
                 Ok(result) => result.map(|report| (report, ctx.read.take())),
                 Err(panic) => {
                     let msg = panic
@@ -475,20 +479,34 @@ impl Inner {
         });
         // Its files are settled (published or cleaned up): they may be deleted from now on.
         let result = match result {
-            Ok((mut report, read)) if request.delete_source => {
-                use crate::delete::SourceKept;
-                let line = match self.delete_source(job, read.as_ref(), &report.output) {
-                    Ok(()) => format!("source deleted: {}", request.source.display()),
-                    Err(SourceKept::Kept(e)) => format!("source kept: {e}"),
-                    Err(SourceKept::Partly(gone, e)) => {
-                        format!("source partly deleted: {gone}; {e}")
+            result if request.delete_source && !request.dlc.is_empty() => {
+                let mut result = result.map(|(report, _)| report);
+                // A cancelled job deletes nothing.
+                if result.is_ok() || !cancel.load(Ordering::Relaxed) {
+                    for (source, output, read) in dlc_read.take() {
+                        let line = self.delete_line(job, &source, Some(&read), &output);
+                        if let Ok(report) = &mut result {
+                            report.checks.push(line);
+                        }
                     }
-                };
-                (self.emit)(Event::Log {
-                    job,
-                    line: line.clone(),
-                });
-                report.checks.push(line);
+                }
+                self.state().paths.remove(&job);
+                result
+            }
+            Ok((mut report, read)) if request.delete_source => {
+                if let [update, game] = &read[..] {
+                    for (path, read) in [
+                        (Some(&request.source), update),
+                        (request.patch_base.as_ref(), game),
+                    ] {
+                        let path = path.unwrap_or(&request.source);
+                        let line = self.delete_line(job, path, Some(read), &report.output);
+                        report.checks.push(line);
+                    }
+                } else {
+                    let line = self.delete_line(job, &request.source, read.first(), &report.output);
+                    report.checks.push(line);
+                }
                 Ok(report)
             }
             result => {
@@ -502,6 +520,27 @@ impl Inner {
             ..report
         });
         (self.emit)(Event::Done { job, result });
+    }
+
+    /// [`Self::delete_source`], its outcome logged and returned as a check line.
+    fn delete_line(
+        &self,
+        job: JobId,
+        source: &Path,
+        read: Option<&crate::delete::ReadSource>,
+        output: &Path,
+    ) -> String {
+        use crate::delete::SourceKept;
+        let line = match self.delete_source(job, read, output) {
+            Ok(()) => format!("source deleted: {}", source.display()),
+            Err(SourceKept::Kept(e)) => format!("source kept: {e}"),
+            Err(SourceKept::Partly(gone, e)) => format!("source partly deleted: {gone}; {e}"),
+        };
+        (self.emit)(Event::Log {
+            job,
+            line: line.clone(),
+        });
+        line
     }
 
     /// [`ConvertRequest::delete_source`]: the source checked unchanged, then deleted with the
@@ -646,8 +685,10 @@ pub(crate) struct Ctx<'a> {
     pub mounts: RefCell<Vec<crate::durable::Watched>>,
     /// Unset outside [`crate::Jobs`] (a test's).
     pub(crate) replace_guard: Option<ReplaceGuard<'a>>,
-    /// Set by a conversion that deletes its source afterwards.
-    pub(crate) read: RefCell<Option<crate::delete::ReadSource>>,
+    /// Set by a conversion that deletes its source afterwards; a merge's are its update and its game.
+    pub(crate) read: RefCell<Vec<crate::delete::ReadSource>>,
+    /// The same of each DLC folder packaged: (folder, its package, what was read).
+    pub(crate) dlc_read: RefCell<Vec<(PathBuf, PathBuf, crate::delete::ReadSource)>>,
     /// [`Ctx::fix_stages`] was called.
     stages_fixed: Cell<bool>,
 }
@@ -672,7 +713,8 @@ impl<'a> Ctx<'a> {
             #[cfg(target_os = "freebsd")]
             mounts: RefCell::new(Vec::new()),
             replace_guard: None,
-            read: RefCell::new(None),
+            read: RefCell::new(Vec::new()),
+            dlc_read: RefCell::new(Vec::new()),
             stages_fixed: Cell::new(false),
         }
     }

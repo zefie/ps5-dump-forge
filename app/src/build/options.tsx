@@ -6,6 +6,7 @@ import { buildable } from "../api";
 import { isNas } from "../common";
 import { msg, useMessages } from "../i18n";
 import { Advanced } from "../prefs";
+import { builds as buildsDlc } from "./dlcBeside";
 import { Toggle } from "./fields";
 import { defineStep, type DeriveCtx } from "./steps";
 
@@ -19,7 +20,7 @@ export interface OptionsState {
 }
 
 /** A NAS's game can't be deleted from here; a patch can't be converted at all; a stripped DLC's data lives only in the source. */
-const deletes = (c: DeriveCtx, s: OptionsState) => s.deleteSource && !!c.source && !isNas(c.source) && !c.ins?.patch && !c.ins?.ps4_kind && !c.merging && !strips(c, s);
+const deletes = (c: DeriveCtx, s: OptionsState) => s.deleteSource && !!c.source && !isNas(c.source) && !c.ins?.patch && !strips(c, s);
 
 /** Sony's metadata goes into the output of any source but a patch (which isn't converted). */
 const restorable = (c: DeriveCtx) => !!c.ins && !c.ins.patch && !c.ins.ps4_kind;
@@ -77,7 +78,7 @@ export const optionsStep = defineStep<OptionsState>({
           <RecToggle label={mm.label} checked={state.restoreMetadata} onChange={(on) => set({ restoreMetadata: on })} tip={mm.buildHint} />
         )}
         {strippable(ctx) && <Toggle label={bm.stripDlcEmu} checked={state.stripDlcEmu} onChange={(on) => set({ stripDlcEmu: on })} tip={bm.stripDlcEmuHint} />}
-        {!ctx.ins?.patch && !ctx.ins?.ps4_kind && !ctx.merging && (
+        {!ctx.ins?.patch && (
           <Toggle
             className="delete-source"
             label={t.deleteSource}
@@ -119,5 +120,9 @@ export const optionsStep = defineStep<OptionsState>({
       : []),
     ...(restores(c, s) ? [{ text: msg().metadata.buildSummary, tone: "muted" as const }] : []),
     ...(deletes(c, s) ? [{ text: msg().build.deleted, tone: "warn" as const }] : []),
+    ...(deletes(c, s) && c.merging ? [{ text: msg().build.deletedUpdate, tone: "warn" as const }] : []),
+    ...(deletes(c, s) && buildsDlc(c) ? [{ text: msg().build.deletedDlc, tone: "warn" as const }] : []),
+    // What no output of a PS4 package keeps.
+    ...(deletes(c, s) && c.ins?.ps4_kind && c.ins.kind === "pkg" ? [{ text: msg().build.deletedPs4Pkg, tone: "warn" as const }] : []),
   ],
 });

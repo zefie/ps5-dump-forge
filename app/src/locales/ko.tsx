@@ -1369,6 +1369,9 @@ const ko: Messages = {
     fastVerify: "빠른 검증: 모든 구조를 확인하고 데이터의 일부를 다시 읽습니다.",
     fullVerify: "전체 검증: 모든 바이트를 다시 읽습니다.",
     deleted: "빌드가 성공하면 소스가 삭제됩니다. 되돌릴 수 없습니다.",
+    deletedUpdate: "업데이트도 게임과 함께 삭제됩니다.",
+    deletedDlc: "각 DLC 폴더도 해당 패키지가 빌드되면 삭제됩니다.",
+    deletedPs4Pkg: "PS4 .pkg의 라이선스, PlayGo 데이터, 아이콘은 출력에 없을 수 있습니다. 소스를 삭제하면 사라집니다.",
     zstdBackport:
       "이 게임의 에셋은 ZSTD로 패킹되어 있고 ZSTD 인덱스에 백포트가 포함되어 있습니다. 먼저 팩: 없음으로 한 번 빌드한 다음 백포트를 제거하세요.",
     lz4Backport:

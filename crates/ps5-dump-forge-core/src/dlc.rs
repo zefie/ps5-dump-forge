@@ -572,6 +572,11 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
         ctx.fix_stages();
         match result {
             Ok(r) => {
+                if req.delete_source
+                    && let Some(read) = ctx.read.take().pop()
+                {
+                    (ctx.dlc_read.borrow_mut()).push((one.source, r.output.clone(), read));
+                }
                 built.push(r);
                 ids.push(id);
             }

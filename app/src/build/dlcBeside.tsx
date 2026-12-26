@@ -7,7 +7,8 @@ import { defineStep, type DeriveCtx } from "./steps";
 
 const packable = (c: DeriveCtx) => (c.ins?.dlc_beside ?? []).filter((d) => !d.problem);
 const names = (c: DeriveCtx) => packable(c).map((d) => d.name ?? d.content_id.slice(20)).join(", ");
-const builds = (c: DeriveCtx) => getPrefs().buildDlc && packable(c).length > 0;
+/** The DLC folders packaged with this build. */
+export const builds = (c: DeriveCtx) => c.format === "pkg" && getPrefs().buildDlc && packable(c).length > 0;
 
 export const dlcBesideStep = defineStep<object>({
   id: "dlcbeside",
@@ -50,6 +51,8 @@ export const dlcBesideStep = defineStep<object>({
             inner: null,
             remove_backport: false,
             full_verify: req.full_verify,
+            // Each folder goes once its own package is built.
+            ...(req.delete_source && { delete_source: true }),
             lz4: null,
             kraken_level: req.kraken_level,
           },

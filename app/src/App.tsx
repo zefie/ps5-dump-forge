@@ -24,7 +24,7 @@ import { Storage } from "./Storage";
 import { Transfer } from "./Transfer";
 import { stepTab, watchShoulders, type Step } from "./shoulders";
 import { UpdateToast } from "./UpdateToast";
-import { jobName, sourceLine } from "./JobList";
+import { jobName, sourceLines } from "./JobList";
 import { isCancelled, jobsReducer, remoteJobs, timeLeft, type Job } from "./jobs";
 import { useOnlineCount, useRemoteJobs } from "./useConnectState";
 
@@ -146,10 +146,10 @@ export function App() {
     // A job that deleted its source: heard from its done event or a restored finished job; once per job.
     const notified = new Set<number>();
     const deleted = (d: DoneEvent) => {
-      const gone = "Ok" in d.result ? sourceLine(d.result.Ok.checks) : null;
-      if (!gone?.deleted || notified.has(d.job)) return;
+      const gone = "Ok" in d.result ? sourceLines(d.result.Ok.checks).filter((l) => l.deleted) : [];
+      if (!gone.length || notified.has(d.job)) return;
       notified.add(d.job);
-      notifyDeleted(gone.text);
+      for (const l of gone) notifyDeleted(l.text);
     };
     const subs = [
       events.progress((e) => dispatch({ type: "progress", e, at: Date.now() })),

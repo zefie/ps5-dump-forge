@@ -64,14 +64,14 @@ export function JobsCard(props: {
 }
 
 /** Core's `source deleted: <path>`, `source kept: <reason>` or `source partly deleted: ...` line, by its English prefix. */
-export function sourceLine(checks: string[]): { deleted: boolean; partly: boolean; text: string } | null {
-  for (const c of checks) {
-    if (c.startsWith(SOURCE_DELETED)) return { deleted: true, partly: false, text: c.slice(SOURCE_DELETED.length) };
-    if (c.startsWith(SOURCE_KEPT)) return { deleted: false, partly: false, text: c.slice(SOURCE_KEPT.length) };
-    if (c.startsWith(SOURCE_PARTLY)) return { deleted: false, partly: true, text: c.slice(SOURCE_PARTLY.length) };
-  }
+function sourceLine(c: string): { deleted: boolean; partly: boolean; text: string } | null {
+  if (c.startsWith(SOURCE_DELETED)) return { deleted: true, partly: false, text: c.slice(SOURCE_DELETED.length) };
+  if (c.startsWith(SOURCE_KEPT)) return { deleted: false, partly: false, text: c.slice(SOURCE_KEPT.length) };
+  if (c.startsWith(SOURCE_PARTLY)) return { deleted: false, partly: true, text: c.slice(SOURCE_PARTLY.length) };
   return null;
 }
+/** One per source: a DLC job has several. */
+export const sourceLines = (checks: string[]) => checks.map(sourceLine).filter((l) => l !== null);
 const SOURCE_DELETED = "source deleted: ";
 const SOURCE_KEPT = "source kept: ";
 const SOURCE_PARTLY = "source partly deleted: ";
@@ -255,7 +255,7 @@ const JobCard = memo(function JobCard(props: {
   const edit = editTag(t, job.request);
   const transfer = job.request?.transfer?.length ? job.request.transfer : null;
   const install = job.request?.install ?? null;
-  const sourceNote = result && "Ok" in result ? sourceLine(result.Ok.checks) : null;
+  const sourceNotes = result && "Ok" in result ? sourceLines(result.Ok.checks) : [];
   const failedHere = !!result && "Err" in result && !cancelled;
   const crumbs = job.stages?.length && (running || failedHere) ? <Crumbs job={job} /> : null;
   const report = result && "Ok" in result ? result.Ok : null;
@@ -406,7 +406,7 @@ const JobCard = memo(function JobCard(props: {
                 <span>{coverage(t, result.Ok.verify)}</span>
               </li>
             )}
-            {result.Ok.checks.filter((c) => !sourceLine([c])).map((c, i) => (
+            {result.Ok.checks.filter((c) => !sourceLine(c)).map((c, i) => (
               <li key={i}>
                 <Icon name="check" />
                 <span className="backend">{readable(c)}</span>
@@ -416,8 +416,8 @@ const JobCard = memo(function JobCard(props: {
         </details>
       )}
       {/* Delete the source after a successful conversion: what became of it (the job stays Ok). */}
-      {sourceNote && (
-        <p className={sourceNote.deleted ? "note-line muted" : "note-line warn"}>
+      {sourceNotes.map((sourceNote, i) => (
+        <p key={i} className={sourceNote.deleted ? "note-line muted" : "note-line warn"}>
           <Icon name={sourceNote.deleted ? "trash" : "warn"} />
           <span className="backend">
             {sourceNote.deleted
@@ -427,7 +427,7 @@ const JobCard = memo(function JobCard(props: {
                 : t.sourceKept(readable(sourceNote.text))}
           </span>
         </p>
-      )}
+      ))}
       {/* A cancelled edit's "cancelled; …" says what stays changed: a note, not a failure. */}
       {result && "Err" in result && result.Err.startsWith("cancelled; ") && (
         <p className="note-line muted">
@@ -712,7 +712,7 @@ function Crumbs({ job }: { job: Job }) {
 }
 
 function verifiedTitle(t: T, r: JobReport): string {
-  const n = r.checks.filter((c) => !sourceLine([c])).length;
+  const n = r.checks.filter((c) => !sourceLine(c)).length;
   if (!r.verify) return t.verifiedPlain(n);
   return r.verify.mode === "full" ? t.verifiedFull(n) : t.verifiedFast(n);
 }

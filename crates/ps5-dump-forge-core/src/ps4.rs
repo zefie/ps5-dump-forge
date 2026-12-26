@@ -10,7 +10,7 @@ use ps5upload_fpkg::ps4_pkg::{self, Ps4Kind, Ps4Package};
 use ps5upload_fpkg::ps4_pkg_write as write;
 use ps5upload_fpkg::source::{self, SourceTree};
 
-use crate::convert::{Kind, SourceStamp, open_source, preflight_failed};
+use crate::convert::{Kind, SourceStamp, preflight_failed};
 use crate::jobs::Ctx;
 use crate::preflight::{self, GameInfo};
 use crate::{ConvertRequest, Format, JobReport, KrakenLevel};
@@ -22,7 +22,6 @@ pub(crate) const PKG_ONLY_GAME: &str =
     "only a PS4 game becomes a PS4 package (an add-on goes into a folder)";
 pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on's files go into a folder only";
 pub(crate) const BASE_GAME: &str = "the game for a PS4 update is its PS4 .pkg, folder or image";
-pub(crate) const KEEP_SOURCE: &str = "a PS4 source isn't deleted: its outputs don't keep every container entry (licence, PlayGo, icons)";
 pub(crate) const NO_FILES: &str = "this PS4 add-on holds no files to convert: it unlocks content in the game (install it with Install)";
 pub(crate) const OPTIONS: &str = "a PS4 game takes no LZ4 or zstd pack, backport, AMPR runtime, metadata, DLC package or DLC strip option";
 
@@ -294,12 +293,13 @@ pub(crate) fn with_param_json(
     ))
 }
 
-/// `update` merged into `game` (a PS4 game's `.pkg`, folder or image): the game at the update's version.
+/// The update `req.source` merged into `game` (a PS4 game's `.pkg`, folder or image): the game at the update's version.
 pub(crate) fn open_merged(
-    update: &Path,
+    req: &ConvertRequest,
     game: &Path,
     ctx: &Ctx,
 ) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
+    let update = &req.source;
     // First: the Queue tells a refused merge from a Make patch by this line too.
     ctx.log(format!(
         "PS4 merge: {} into {}",
@@ -325,11 +325,11 @@ pub(crate) fn open_merged(
     crate::convert::refuse_interrupted_edit(game, game_kind)?;
     let kind = Kind::of(update)?;
     let stamp = crate::merge::stamp(update, kind, game)?;
-    let merged = Ps4Merged::new(
-        open_source(game, game_kind, ctx.cancel)?,
-        open_source(update, kind, ctx.cancel)?,
-    )
-    .map_err(|e| anyhow::anyhow!("{}: {e}", update.display()))?;
+    // The update first, as the job deletes them.
+    let update_tree = crate::merge::open_side(req, update, kind, ctx)?;
+    let game_tree = crate::merge::open_side(req, game, game_kind, ctx)?;
+    let merged = Ps4Merged::new(game_tree, update_tree)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", update.display()))?;
     let m = merged.info();
     ctx.log(format!(
         "PS4 merge: {} {} -> {}, {} replaced, {} added",
@@ -352,8 +352,6 @@ pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static st
         Some(ADDON_FOLDER)
     } else if req.format == Format::Pkg && kind != Ps4Kind::Game {
         Some(PKG_ONLY_GAME)
-    } else if req.delete_source {
-        Some(KEEP_SOURCE)
     } else if pack
         || req.zstd_unpack
         || req.remove_backport
@@ -534,6 +532,7 @@ mod tests {
 
     use super::*;
     use crate::Event;
+    use crate::convert::open_source;
 
     const CONTENT_ID: &str = "UP0000-CUSA01234_00-TESTGAME00000000";
 
@@ -944,9 +943,94 @@ mod tests {
             ADDON_FOLDER,
         );
         refused(&request(&addon, "pkg", &dir.join("a.pkg")), ADDON_FOLDER);
+    }
 
-        let mut keep = request(&src, "folder", &dir.join("k"));
-        keep.delete_source = true;
-        refused(&keep, KEEP_SOURCE);
+    /// A merge deletes its update and its game once the output is in place, folders and packages alike.
+    #[test]
+    fn delete_source_deletes_a_merged_update_and_its_game() {
+        let dir = crate::test_dir("ps4-delete-merge");
+        let run_job = |req: ConvertRequest| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let tx = std::sync::Mutex::new(tx);
+            let jobs = crate::Jobs::new(move |e| {
+                let _ = tx.lock().unwrap().send(e);
+            });
+            jobs.start(req);
+            loop {
+                if let Event::Done { result, .. } = rx.recv().unwrap() {
+                    break result;
+                }
+            }
+        };
+        let changed = data(9, 1000);
+        for (name, packed) in [("folders", false), ("game-pkg", true)] {
+            let update = dir.join(format!("{name}-update"));
+            game(&update, "01.01", "gp", &[("data/a.bin", changed.clone())]);
+            let base = if packed {
+                pkg_of(&dir, name, "01.00", &files_v1())
+            } else {
+                let base = dir.join(format!("{name}-game"));
+                game(&base, "01.00", "gd", &files_v1());
+                base
+            };
+            let merge = |out: &Path| ConvertRequest {
+                patch_base: Some(base.clone()),
+                delete_source: true,
+                ..request(&update, "pkg", out)
+            };
+            // A failed job deletes neither.
+            let taken = dir.join(format!("{name}-taken.pkg"));
+            std::fs::write(&taken, b"x").unwrap();
+            run_job(merge(&taken)).unwrap_err();
+            assert!(update.exists() && base.exists());
+
+            let out = dir.join(format!("{name}-merged.pkg"));
+            let report = run_job(merge(&out)).unwrap();
+            for gone in [&update, &base] {
+                let line = format!("source deleted: {}", gone.display());
+                assert!(report.checks.contains(&line), "{:?}", report.checks);
+                assert!(!gone.exists());
+            }
+            let back = dir.join(format!("{name}-back"));
+            run(&request(&out, "folder", &back)).unwrap();
+            assert_eq!(tree(&back)["data/a.bin"], changed);
+            assert_eq!(tree(&back)["data/b.bin"], files_v1()[2].1);
+        }
+    }
+
+    /// `delete_source` takes a PS4 game's folder and `.pkg` and an add-on's folder.
+    #[test]
+    fn delete_source_deletes_a_ps4_source() {
+        let dir = crate::test_dir("ps4-delete-source");
+        let delete = |source: &Path, format: &str, output: &Path| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let tx = std::sync::Mutex::new(tx);
+            let jobs = crate::Jobs::new(move |e| {
+                let _ = tx.lock().unwrap().send(e);
+            });
+            jobs.start(ConvertRequest {
+                delete_source: true,
+                ..request(source, format, output)
+            });
+            let report = loop {
+                if let Event::Done { result, .. } = rx.recv().unwrap() {
+                    break result.unwrap();
+                }
+            };
+            let line = format!("source deleted: {}", source.display());
+            assert!(report.checks.contains(&line), "{:?}", report.checks);
+            assert!(!source.exists() && output.exists());
+        };
+        let src = dir.join("src");
+        game(&src, "01.00", "gd", &files_v1());
+        let pkg = dir.join("game.pkg");
+        delete(&src, "pkg", &pkg);
+        let back = dir.join("back");
+        delete(&pkg, "folder", &back);
+        assert_eq!(tree(&back)["data/a.bin"], data(5, 150_000));
+
+        let addon = dir.join("addon");
+        game(&addon, "01.00", "ac", &[("dlc/x.bin", data(1, 10))]);
+        delete(&addon, "folder", &dir.join("addon-out"));
     }
 }

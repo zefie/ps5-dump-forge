@@ -1430,6 +1430,9 @@ const es: Messages = {
     fastVerify: "Verificación rápida: se comprueba cada estructura y se relee una muestra de los datos.",
     fullVerify: "Verificación completa: se relee cada byte.",
     deleted: "El origen se elimina tras una creación correcta. No se puede deshacer.",
+    deletedUpdate: "La actualización también se elimina, junto con el juego.",
+    deletedDlc: "Cada carpeta de DLC también se elimina una vez creado su paquete.",
+    deletedPs4Pkg: "La licencia, los datos PlayGo y los iconos del .pkg de PS4 pueden no estar en la salida: al eliminar el origen se pierden.",
     zstdBackport:
       "Los recursos de este juego están empaquetados con ZSTD y su índice ZSTD incluye el backport: créalo una vez con Paquetes: Ninguno y luego quita el backport.",
     lz4Backport:

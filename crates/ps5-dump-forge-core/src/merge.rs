@@ -8,6 +8,7 @@ use ps5upload_fpkg::source::{SourceFile, SourceTree};
 use ps5upload_pkg::kind::version_cmp;
 
 use crate::convert::{Kind, SourceStamp, open_source, preflight_failed, refuse_interrupted_edit};
+use crate::delete::{FolderListing, ReadSource};
 use crate::jobs::Ctx;
 use crate::{ConvertRequest, preflight};
 
@@ -164,12 +165,39 @@ pub(crate) fn stamp(update: &Path, kind: Kind, game: &Path) -> anyhow::Result<So
     }
 }
 
-/// The PS5 update folder `update` merged into `game`, a folder or image.
+/// One side of a merge opened; with `delete_source` what is read of it is recorded, to be deleted after the job.
+pub(crate) fn open_side(
+    req: &ConvertRequest,
+    path: &Path,
+    kind: Kind,
+    ctx: &Ctx,
+) -> anyhow::Result<Box<dyn SourceTree>> {
+    if !req.delete_source {
+        return open_source(path, kind, ctx.cancel);
+    }
+    let (tree, read) = match kind {
+        Kind::Folder => {
+            let (tree, listing) = FolderListing::open(path, ctx.cancel)?;
+            (tree, ReadSource::Folder(path.to_path_buf(), listing))
+        }
+        _ => {
+            // Stamped before the open.
+            let stamp = SourceStamp::take(path, kind)?;
+            let tree = open_source(path, kind, ctx.cancel)?;
+            (tree, ReadSource::File(stamp))
+        }
+    };
+    ctx.read.borrow_mut().push(read);
+    Ok(tree)
+}
+
+/// The PS5 update folder `req.source` merged into `game`, a folder or image.
 pub(crate) fn open_ps5(
-    update: &Path,
+    req: &ConvertRequest,
     game: &Path,
     ctx: &Ctx,
 ) -> anyhow::Result<(Box<dyn SourceTree>, SourceStamp)> {
+    let update = &req.source;
     ctx.log(format!(
         "merge: {} into {}",
         update.display(),
@@ -182,10 +210,9 @@ pub(crate) fn open_ps5(
     }
     refuse_interrupted_edit(game, kind)?;
     let stamp = stamp(update, Kind::Folder, game)?;
-    let mut trees = [
-        open_source(game, kind, ctx.cancel)?,
-        open_source(update, Kind::Folder, ctx.cancel)?,
-    ];
+    // The update first, as the job deletes them.
+    let update = open_side(req, update, Kind::Folder, ctx)?;
+    let mut trees = [open_side(req, game, kind, ctx)?, update];
     let mut facts = Vec::new();
     for (tree, what) in trees.iter_mut().zip(["game", "update"]) {
         // A loose file over a packed one: the runtime would still read the pack's old copy.

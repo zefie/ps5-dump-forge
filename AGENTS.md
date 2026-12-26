@@ -573,7 +573,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
      (Build's options step, `build/options.tsx`, shown, not folded), off by default, in memory only (kept
      across sources), its tooltip `deleteSourceHint` ("No undo. ..."), a warn line in Build's summary while on;
      for a NAS source off and disabled (tooltip `deleteSourceNas`), and `delete_source` never sent for a NAS
-     path; hidden for a patch package. Job rows (`JobList.tsx` `sourceLine`, matched by the backend's English prefix, left out of the
+     path; hidden for a patch package. Job rows (`JobList.tsx` `sourceLines`, one per source, matched by the backend's English prefix, left out of the
      Verified fold): `jobs.sourceDeleted` as a muted `.note-line`, `jobs.sourceKept` and
      `jobs.sourcePartlyDeleted` as a `.note-line.warn`. A job whose checks carry `source deleted:` makes
      `App.tsx` call `notifyDeleted` from its Done event and, in the web build, when the poller restores it
@@ -604,6 +604,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   DLC folders beside a PS5 game (`<content id>-ac`, as ps5-app-dumper leaves them; `dlc::beside`, `Inspection.dlc_beside`, with why one can't
   be packaged: no `param.json`, another content id, a game's classes): `ConvertRequest.dlc_beside` makes `dlc`'s ids those folders. Build's step
   queues that one job (`extraJobs`) into the output folder before the game's. PS4 ones aren't listed (no writer for an add-on).
+  With Delete the source on, that job gets `delete_source` too (`dlc_beside` only; by user request): each folder whose package this job built is checked and deleted
+  as a source is (`Ctx.dlc_read`), also when another DLC failed (then only logged); one that failed, whose package was there already, or a cancelled job's, stays; the game is never touched by it.
   A UTF-8 BOM before the ini's first section is dropped; a `[PSAC]` folder's own `param.json` naming another
   content id, `applicationCategoryType` or `applicationDrmType` (the builder's game classes) is refused.
   ponytail: a DLC folder inside the game's LZ4 or zstd packs isn't seen (the raw listing is read).
@@ -1022,14 +1024,14 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into anything but a folder, `--to pkg` of an update or add-on,
   a PS4 `.pkg` edited in place (Edit files rebuilds a PS4 game's `.pkg`: the edited tree through `ps4::package` with `in_place`,
   read back, then `Part::replace`d over the source; its Kraken level maps to zlib as Build's; `ps4::package_check` is `edit_check`'s rebuild half for it),
-  a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`, `delete_source` with any PS4 source (`KEEP_SOURCE`: the outputs drop the container's licence, PlayGo and icons). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source (a `.pkg`, or a folder on this device whose `param.sfo` CATEGORY is `gp`: `ps4::is_update`) and the game's local `.pkg`, folder or image as the base (`BASE_GAME`: an archive or anything else is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. A `param.sfo` Forge writes for a PS4 game (the merge's, a plain conversion's into a folder or image (`ps4::with_param_json`, log `PS4: blanked malformed ...`), the PS4 package writer's) has each
+  a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`. `delete_source` takes a PS4 source too (by user request; the outputs drop a `.pkg`'s licence, PlayGo and icons, so Build's summary warns, `deletedPs4Pkg`). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source (a `.pkg`, or a folder on this device whose `param.sfo` CATEGORY is `gp`: `ps4::is_update`) and the game's local `.pkg`, folder or image as the base (`BASE_GAME`: an archive or anything else is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. A `param.sfo` Forge writes for a PS4 game (the merge's, a plain conversion's into a folder or image (`ps4::with_param_json`, log `PS4: blanked malformed ...`), the PS4 package writer's) has each
   `SERVICE_ID_ADDCONT_ADD_n` that is neither empty nor `AA9999-AAAA99999_00` blanked in place, zero-filled (issue #124: ps4mount's
   `sfo_check` refuses it, and line breaks there powered a console off; vendor patch 0035); a merge logs the blanked keys. The PS4 package reports the `.pkg` stages (check, plan, compress = image write (compressed: the blocks zlib'd, then copied down signed and encrypted, both passes on one bar, the compress pass its first half), write = image hash, verify, finalize); on FreeBSD it probes the destination and `sync_retry`s after the write, but the vendored writer's own `set_len`/`sync_all` get no U4 retries and no `SyncEvery`.
   Update folders (core `merge.rs`): a PS5 update folder as the source with its game's local folder or image as `patch_base` is merged too
   (`open_ps5`; over a `.pkg` it is Make patch): same title id, a newer `contentVersion`, no LZ4 or zstd packs on either side (a loose file
   would lose to the pack's old copy), paths matched in any letter case and kept in the game's spelling. An update and its game may not nest,
   nor the output be in either. `merge::beside` (`Inspection.update_beside`, CLI `--merge-update`): the newest `<title id>-patch*` folder
-  beside the game that is for it and newer. `leave_out` goes with a merge, `delete_source` doesn't. A LIH patch `.pkg` still needs its base `.pkg`.
+  beside the game that is for it and newer. `leave_out` goes with a merge; `delete_source` too (by user request): the update and the game each recorded as opened (`merge::open_side`), checked and deleted after the job, a line each. A LIH patch `.pkg` still needs its base `.pkg`.
   Whole game (issue #135, by user decision a switch, never a guess): a game dumped with its update installed says CATEGORY `gp` like
   an update alone, so the user says which it is (`ConvertRequest.whole_game`, CLI `--whole-game`, Build's switch): a PS4 folder, image or
   archive is wrapped in the vendored `Ps4WholeGame` (CATEGORY `gd`, nothing else changed) and converted as a game; refused with a `.pkg`,

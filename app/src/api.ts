@@ -117,7 +117,7 @@ export interface ConvertRequest {
   };
   /** Sony's metadata into the output; a failure is a log warning. */
   restore_metadata?: boolean;
-  /** Once Ok, delete the source; `checks` then say `source deleted:` or `source kept:`. */
+  /** Once Ok, delete the source (a merge: the update and its game; with `dlc_beside` each DLC folder packaged, not the game); `checks` then say `source deleted:` or `source kept:`. */
   delete_source?: boolean;
   /** A dump check job: reads every file; the result is the report's `dump_check`. */
   check?: boolean;

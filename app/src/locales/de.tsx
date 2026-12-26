@@ -1409,6 +1409,9 @@ const de: Messages = {
     fastVerify: "Schnelle Prüfung: Jede Struktur wird geprüft, eine Stichprobe der Daten zurückgelesen.",
     fullVerify: "Vollständige Prüfung: Jedes Byte wird zurückgelesen.",
     deleted: "Die Quelle wird nach einer erfolgreichen Erstellung gelöscht. Kein Rückgängig.",
+    deletedUpdate: "Auch das Update wird zusammen mit dem Spiel gelöscht.",
+    deletedDlc: "Auch jeder DLC-Ordner wird gelöscht, sobald sein Paket erstellt ist.",
+    deletedPs4Pkg: "Lizenz, PlayGo-Daten und Symbole der PS4-.pkg fehlen möglicherweise in der Ausgabe: Mit der Quelle gehen sie verloren.",
     zstdBackport:
       "Die Assets dieses Spiels sind mit ZSTD gepackt und sein ZSTD-Index listet den Backport: Erstellen Sie es zuerst einmal mit „Pakete: Keine“ und entfernen Sie dann den Backport.",
     lz4Backport:
