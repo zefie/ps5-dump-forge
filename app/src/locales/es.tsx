@@ -288,6 +288,7 @@ const es: Messages = {
     allFinished: "todas terminadas",
     stages: {
       scan: "Leyendo el origen",
+      sums: "Comprobando las sumas del volcado",
       preflight: "Comprobando",
       check: "Comprobando",
       plan: "Planificando",
@@ -301,6 +302,7 @@ const es: Messages = {
     },
     steps: {
       scan: "Lectura",
+      sums: "Sumas",
       preflight: "Comprobación",
       check: "Comprobación",
       plan: "Planificación",
@@ -359,6 +361,8 @@ const es: Messages = {
     stepLeft: (d) => `tiempo restante en este paso: ${d}`,
     inStep: (time) => `${time} en este paso`,
     outputPath: "Ruta de salida",
+    sumsMatch: (v) => `Las sumas de verificación coinciden: ${v}`,
+    sumsSkipped: (v) => `Sumas de verificación sin comprobar: ${v}`,
     sourceDeleted: (v) => `Origen eliminado: ${v}`,
     sourceKept: (v) => `Origen conservado: ${v}`,
     sourcePartlyDeleted: (v) => `Origen eliminado en parte: ${v}`,
@@ -722,6 +726,8 @@ const es: Messages = {
     compression: "Compresión",
     fullVerify: "Verificación completa",
     fullVerifyHint: "Vuelve a leer cada byte para comprobar la salida. Tarda más.",
+    verifySums: "Comprobar las sumas del volcado",
+    verifySumsHint: "Antes de crear, comprueba una carpeta volcada con el archivo .sha256 que ps5-app-dumper guardó a su lado. Se detiene si un archivo está dañado o falta. Tarda más.",
     deleteSource: "Eliminar el origen",
     deleteSourceHint: "No se puede deshacer. El origen se elimina solo después de una conversión correcta.",
     deleteSourceNas: "Un juego en un NAS no se puede eliminar desde aquí.",
@@ -1431,6 +1437,7 @@ const es: Messages = {
     fullVerify: "Verificación completa: se relee cada byte.",
     deleted: "El origen se elimina tras una creación correcta. No se puede deshacer.",
     deletedUpdate: "La actualización también se elimina, junto con el juego.",
+    sumsChecked: "Primero se comprueba el volcado con su archivo .sha256.",
     deletedDlc: "Cada carpeta de DLC también se elimina una vez creado su paquete.",
     deletedPs4Pkg: "La licencia, los datos PlayGo y los iconos del .pkg de PS4 pueden no estar en la salida: al eliminar el origen se pierden.",
     zstdBackport:
@@ -1480,6 +1487,7 @@ const es: Messages = {
     ps4WholeBlocked: "No se puede crear: está marcado como actualización de PS4. Si es el juego completo con su actualización instalada, activa el interruptor de arriba; si no, ábrelo en «Editar» para extraer sus archivos.",
     // ps4Update.tsx
     dlcBesideTitle: "DLC junto al juego",
+    dlcOthersTitle: "Otros DLC en la misma carpeta",
     dlcBesideSwitch: "Crear también los paquetes de DLC",
     dlcBesideHint: "Cada DLC se convierte en su propio FPKG en la carpeta de salida: instálalo después del juego. Un paquete que ya esté ahí se conserva.",
     dlcBesideSummary: (names: string) => `También crea los paquetes de DLC: ${names}`,

@@ -256,6 +256,7 @@ const ko: Messages = {
     allFinished: "모두 완료",
     stages: {
       scan: "소스 읽는 중",
+      sums: "덤프 체크섬 확인 중",
       preflight: "확인 중",
       check: "확인 중",
       plan: "계획 중",
@@ -269,6 +270,7 @@ const ko: Messages = {
     },
     steps: {
       scan: "읽기",
+      sums: "체크섬",
       preflight: "확인",
       check: "확인",
       plan: "계획",
@@ -327,6 +329,8 @@ const ko: Messages = {
     stepLeft: (d) => `이 단계에서 ${d} 남음`,
     inStep: (time) => `이 단계에서 ${time} 경과`,
     outputPath: "출력 경로",
+    sumsMatch: (v) => `체크섬 일치: ${v}`,
+    sumsSkipped: (v) => `체크섬 확인 안 됨: ${v}`,
     sourceDeleted: (v) => `소스 삭제됨: ${v}`,
     sourceKept: (v) => `소스 유지됨: ${v}`,
     sourcePartlyDeleted: (v) => `소스 일부 삭제됨: ${v}`,
@@ -676,6 +680,8 @@ const ko: Messages = {
     compression: "압축",
     fullVerify: "전체 검증",
     fullVerifyHint: "모든 바이트를 다시 읽어 출력을 확인합니다. 시간이 더 걸립니다.",
+    verifySums: "덤프 체크섬 확인",
+    verifySumsHint: "빌드하기 전에 ps5-app-dumper가 옆에 저장한 .sha256 파일과 덤프 폴더를 대조합니다. 파일이 손상되었거나 없으면 중단합니다. 시간이 더 걸립니다.",
     deleteSource: "소스 삭제",
     deleteSourceHint: "되돌릴 수 없습니다. 소스는 변환에 성공한 뒤에만 삭제됩니다.",
     deleteSourceNas: "NAS에 있는 게임은 여기서 삭제할 수 없습니다.",
@@ -1370,6 +1376,7 @@ const ko: Messages = {
     fullVerify: "전체 검증: 모든 바이트를 다시 읽습니다.",
     deleted: "빌드가 성공하면 소스가 삭제됩니다. 되돌릴 수 없습니다.",
     deletedUpdate: "업데이트도 게임과 함께 삭제됩니다.",
+    sumsChecked: "먼저 덤프를 .sha256 파일과 대조합니다.",
     deletedDlc: "각 DLC 폴더도 해당 패키지가 빌드되면 삭제됩니다.",
     deletedPs4Pkg: "PS4 .pkg의 라이선스, PlayGo 데이터, 아이콘은 출력에 없을 수 있습니다. 소스를 삭제하면 사라집니다.",
     zstdBackport:
@@ -1406,6 +1413,7 @@ const ko: Messages = {
     ps4WholeBlocked: "빌드할 수 없습니다: PS4 업데이트로 표시되어 있습니다. 업데이트가 설치된 전체 게임이라면 위의 스위치를 켜세요. 아니라면 ‘편집’에서 열어 파일을 추출하세요.",
     // ps4Update.tsx
     dlcBesideTitle: "게임 옆의 DLC",
+    dlcOthersTitle: "같은 폴더의 다른 DLC",
     dlcBesideSwitch: "DLC 패키지도 빌드",
     dlcBesideHint: "각 DLC는 출력 폴더에 별도의 FPKG로 만들어집니다. 게임 다음에 설치하세요. 이미 있는 패키지는 유지됩니다.",
     dlcBesideSummary: (names: string) => `DLC 패키지도 빌드합니다: ${names}`,

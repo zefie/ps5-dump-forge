@@ -1,0 +1,90 @@
+diff --git a/ps5upload-fpkg/src/ps4_merge.rs b/ps5upload-fpkg/src/ps4_merge.rs
+index a77a1cc48aa69fa9da892299843c1e08bb97e47c..a1616d4f86fbbc541ee9a0486c6c6d7f8a57456c 100644
+--- a/ps5upload-fpkg/src/ps4_merge.rs
++++ b/ps5upload-fpkg/src/ps4_merge.rs
+@@ -190,6 +190,14 @@ pub fn with_category(sfo: &[u8], category: &str) -> Result<(Vec<u8>, Vec<String>
+     Err(bad())
+ }
+ 
++/// The CATEGORY of the game an update of CATEGORY `update` is for: a PS2 Classic (`gpo`) stays one.
++fn game_category(update: &str) -> &'static str {
++    match update.trim().eq_ignore_ascii_case("gpo") {
++        true => "gdo",
++        false => "gd",
++    }
++}
++
+ impl Ps4Merged {
+     /// `update` merged over `game`, after the checks in the module docs.
+     pub fn new(mut game: Box<dyn SourceTree>, mut update: Box<dyn SourceTree>) -> Result<Self> {
+@@ -279,7 +287,8 @@ impl Ps4Merged {
+             }
+             from.insert(f.path.clone(), (Side::Update, f.path.clone()));
+         }
+-        let (sfo, blanked) = with_category(&update_sfo, "gd")?;
++        let (sfo, blanked) =
++            with_category(&update_sfo, game_category(&category(&update_params).1))?;
+         if let Some(f) = files.iter_mut().find(|f| f.path == update_sfo_path) {
+             f.size = sfo.len() as u64;
+         }
+@@ -395,7 +404,7 @@ impl Ps4WholeGame {
+                  {category:?}"
+             ));
+         }
+-        let sfo = with_category(&bytes, "gd")?.0;
++        let sfo = with_category(&bytes, game_category(&category))?.0;
+         let mut files = inner.files().to_vec();
+         if let Some(f) = files.iter_mut().find(|f| f.path == path) {
+             f.size = sfo.len() as u64;
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index 45ef7e5fb6a9627268a240cf9b4292b57dafa81c..17a885a4fb873522916be8cee067270bbae9df67 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -1675,13 +1675,14 @@ fn game_sfo(tree: &mut dyn SourceTree) -> Result<(String, Sfo)> {
+     let sfo = Sfo::read(&bytes)?;
+     let category = sfo.display("CATEGORY");
+     match category.as_str() {
+-        "gd" => {}
+-        "gp" => {
+-            return format_err(
+-                "this is a PS4 update (CATEGORY gp), and only a game can be made into a PS4 \
++        // `gdo`, `gpo`: a PS2 Classic and its update.
++        "gd" | "gdo" => {}
++        "gp" | "gpo" => {
++            return format_err(format!(
++            "this is a PS4 update (CATEGORY {category}), and only a game can be made into a PS4 \
+                  package here: choose the game too, so the update is merged into it, and package \
+                  that",
+-            )
++        ))
+         }
+         "ac" => {
+             // sce_sys is the container's: without another file its image would be empty.
+diff --git a/ps5upload-pkg/src/kind.rs b/ps5upload-pkg/src/kind.rs
+index d1e23aa1fb53477195ce196f249b1a5a01a3ae6f..5d299fd1901dcb352cce9e83e2ce2e96d7f0da2f 100644
+--- a/ps5upload-pkg/src/kind.rs
++++ b/ps5upload-pkg/src/kind.rs
+@@ -57,8 +57,9 @@ pub fn category_from_header(content_type: u32, content_flags: u32) -> &'static s
+ /// What a PARAM category says, when it says one of the three.
+ fn kind_of_category(category: &str) -> Option<Kind> {
+     match category.trim().to_ascii_lowercase().as_str() {
+-        "gd" => Some(Kind::Base),
+-        "gp" => Some(Kind::Patch),
++        // `gdo`, `gpo`: a PS2 Classic on PS4 and its update.
++        "gd" | "gdo" => Some(Kind::Base),
++        "gp" | "gpo" => Some(Kind::Patch),
+         "ac" => Some(Kind::Dlc),
+         _ => None,
+     }
+@@ -140,9 +141,9 @@ pub fn classify(content_type: u32, content_flags: u32, category: &str) -> (Kind,
+ pub fn classify_category(category: &str) -> (Kind, bool, String) {
+     let c = category.trim();
+     let kind = match c.to_ascii_lowercase().as_str() {
+-        "gp" | "ap" => Some(Kind::Patch),
++        "gp" | "gpo" | "ap" => Some(Kind::Patch),
+         "ac" => Some(Kind::Dlc),
+-        "gd" | "hg" | "gde" | "gdc" | "gda" | "gdb" | "gdd" => Some(Kind::Base),
++        "gd" | "gdo" | "hg" | "gde" | "gdc" | "gda" | "gdb" | "gdd" => Some(Kind::Base),
+         _ => None,
+     };
+     match kind {

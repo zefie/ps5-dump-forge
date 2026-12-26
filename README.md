@@ -27,14 +27,14 @@ in 12 languages.
 - **Workbench**: **Edit files** changes the files of a game or image, or extracts some from any source. The other tools are **Dump check**, **Compare**, **Languages**, **Restore metadata**, **Make patch**, **Apply patch** and **DLC packages**. The game card shows the cover, title, required firmware, backport firmware (`fakelib/`), embedded DLC and `param.json`, and lists `.part` files left by interrupted jobs.
 - **Connect, transfers and on-the-fly conversion**: another Forge or a NAS (SMB, FTP, NFS), found by **Autodiscovery**, is a source and an output. Convert straight between devices or copy files, with no temporary copy on this one.
 - **Additional content**: a DLC or an update (no `eboot.bin`, a valid `param.json`) is labelled everywhere, can be edited, and converts into a folder or a debug FPKG.
-- **DLC beside a game**: when you build an FPKG of a PS5 game, Build also finds its DLC dumped as folders beside it (`<content id>-ac`) and queues an FPKG for each. A switch turns it off.
+- **DLC beside a game**: when you build an FPKG of a game (PS5 or PS4), Build also finds its DLC dumped as folders beside it (`<content id>-ac`) and queues an FPKG for each. A switch turns it off. Without the game, pick a DLC folder as the source: the other DLC folders beside it are built too.
 - **Fast**: (and furious).
 
 ## PS4 games
 
 A PS4 `.pkg`, or a PS4 game folder or image (one with `sce_sys/param.sfo`), is a source like a PS5 game.
 It converts into a folder, `exfat`, `ffpkg`, `ffpfs` or `ffpfsc`, and **FPKG** builds a PS4 package (`.pkg`)
-from it. A PS4 add-on stays its own package: install it with **Install**. Packs, backport, the AMPR runtime and
+from it. A PS4 add-on dumped as a folder becomes a PS4 package too, on its own or with its game; an add-on `.pkg` stays its own package: install it with **Install**. Packs, backport, the AMPR runtime and
 Sony metadata are PS5 only and aren't offered for a PS4 game.
 
 A PS4 update can't be converted alone, since it holds only the files it changed. Merge it into its game (a `.pkg`, folder or image) on

@@ -672,7 +672,11 @@ pub(crate) fn stages(req: &ConvertRequest) -> Vec<&'static str> {
             None => crate::edit_job::STAGES.to_vec(),
         };
     }
-    conversion_stages(req.format, crate::lz4::packing(req) || req.zstd_pack)
+    let mut stages = conversion_stages(req.format, crate::lz4::packing(req) || req.zstd_pack);
+    if req.verify_sums {
+        stages.insert(1, "sums");
+    }
+    stages
 }
 
 /// A conversion's stages into `format`, `packing` or not.
@@ -783,6 +787,13 @@ fn strip_dlc_refusal(req: &ConvertRequest) -> Option<&'static str> {
         ))
 }
 
+/// Why `verify_sums` can't go with this request.
+fn sums_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let folders = !req.dlc.is_empty() && req.dlc_beside;
+    (req.verify_sums && other_modes(req) && !folders)
+        .then_some("verify_sums: only with a conversion, a pack or DLC folders beside the game")
+}
+
 /// Why `entitlement_key` can't go with this request: a plain conversion to `.pkg` only, from any
 /// source (a DLC `.pkg` rebuilt with its key too).
 fn entitlement_refusal(req: &ConvertRequest) -> Option<&'static str> {
@@ -828,6 +839,7 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
         .or_else(|| patch_base_refusal(req, make_patch))
         .or_else(|| strip_dlc_refusal(req))
         .or_else(|| entitlement_refusal(req))
+        .or_else(|| sums_refusal(req))
     {
         return Err(preflight_failed(vec![why.to_string()]));
     }
@@ -1161,6 +1173,10 @@ pub(crate) fn build(
     };
     ctx.progress("scan", 1, 1);
     ctx.check()?;
+    // After the open, whose stamps and listing catch a later change.
+    if req.verify_sums {
+        crate::sums::run(req, ctx)?;
+    }
 
     ctx.progress("preflight", 0, 1);
     // A rebuild's output is the source itself (its `.part` beside it), unless the request names another file.
@@ -1215,7 +1231,9 @@ pub(crate) fn build(
     } else {
         (source, Vec::new())
     };
-    if ps4.is_some() && req.format == Format::Pkg {
+    if let Some(ps4) = ps4
+        && req.format == Format::Pkg
+    {
         if !edit_findings.is_empty() {
             return Err(preflight_failed(edit_findings));
         }
@@ -1225,7 +1243,7 @@ pub(crate) fn build(
         } else {
             sign_executables(leave_out_dumper_copies(source, ctx), ctx)
         };
-        return crate::ps4::package(req, ctx, source, &out, &stamp, in_place);
+        return crate::ps4::package(ps4, req, ctx, source, &out, &stamp, in_place);
     }
     // The PS4 game gets the param.json it lacks, so the title id, the names and the image plans work as for a PS5 game.
     if ps4.is_some() {

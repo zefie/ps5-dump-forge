@@ -367,6 +367,7 @@ const ar: Messages = {
     allFinished: "اكتملت كلها",
     stages: {
       scan: "قراءة المصدر",
+      sums: "جارٍ التحقق من مجاميع النسخة",
       preflight: "التحقق",
       check: "التحقق",
       plan: "التخطيط",
@@ -380,6 +381,7 @@ const ar: Messages = {
     },
     steps: {
       scan: "القراءة",
+      sums: "المجاميع",
       preflight: "التحقق",
       check: "التحقق",
       plan: "التخطيط",
@@ -439,6 +441,8 @@ const ar: Messages = {
     stepLeft: (d) => `المتبقي ${d} في هذه الخطوة`,
     inStep: (time) => `${time} في هذه الخطوة`,
     outputPath: "مسار الناتج",
+    sumsMatch: (v) => `المجاميع الاختبارية متطابقة: ${iso(v)}`,
+    sumsSkipped: (v) => `لم يُتحقق من المجاميع الاختبارية: ${iso(v)}`,
     sourceDeleted: (v) => `حُذف المصدر: ${iso(v)}`,
     sourceKept: (v) => `أُبقي المصدر: ${iso(v)}`,
     sourcePartlyDeleted: (v) => `حُذف المصدر جزئيًا: ${iso(v)}`,
@@ -820,6 +824,8 @@ const ar: Messages = {
     compression: "الضغط",
     fullVerify: "تحقق كامل",
     fullVerifyHint: "يعيد قراءة كل بايت للتحقق من الناتج. يستغرق وقتًا أطول.",
+    verifySums: "التحقق من المجاميع الاختبارية للنسخة",
+    verifySumsHint: `قبل البناء، يقارن المجلد المنسوخ بملف ${iso(".sha256")} الذي حفظه ${iso("ps5-app-dumper")} بجانبه. يتوقف إذا كان أحد الملفات تالفًا أو مفقودًا. يستغرق وقتًا أطول.`,
     deleteSource: "حذف المصدر",
     deleteSourceHint: "لا يمكن التراجع. لا يُحذف المصدر إلا بعد نجاح التحويل.",
     deleteSourceNas: "لا يمكن حذف لعبة على NAS من هنا.",
@@ -1521,6 +1527,7 @@ const ar: Messages = {
     fullVerify: "تحقق كامل: تُعاد قراءة كل بايت.",
     deleted: "يُحذف المصدر بعد نجاح البناء. لا يمكن التراجع.",
     deletedUpdate: "يُحذف التحديث أيضًا مع اللعبة.",
+    sumsChecked: `تُقارَن النسخة أولًا بملف ${iso(".sha256")} الخاص بها.`,
     deletedDlc: "يُحذف كل مجلد DLC أيضًا بعد بناء حزمته.",
     deletedPs4Pkg: "قد لا يحتوي الناتج على ترخيص حزمة PS4 وبيانات PlayGo والأيقونات: حذف المصدر يفقدها.",
     zstdBackport:
@@ -1557,6 +1564,7 @@ const ar: Messages = {
     ps4WholeBlocked: `تعذّر البناء: المصدر مُعلَّم على أنه تحديث ${iso("PS4")}. إذا كان هو اللعبة كاملة مع تحديثها المثبّت ففعّل المفتاح أعلاه؛ وإلا فافتحه في «تعديل» لاستخراج ملفاته.`,
     // ps4Update.tsx
     dlcBesideTitle: "محتوى DLC بجانب اللعبة",
+    dlcOthersTitle: "محتويات DLC أخرى في المجلد نفسه",
     dlcBesideSwitch: "بناء حزم DLC أيضًا",
     dlcBesideHint: "يصبح كل DLC حزمة FPKG مستقلة في مجلد الإخراج: ثبّتها بعد اللعبة. تبقى الحزمة الموجودة هناك كما هي.",
     dlcBesideSummary: (names: string) => `يبني أيضًا حزم DLC: ${names}`,

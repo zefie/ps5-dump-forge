@@ -57,8 +57,9 @@ pub fn category_from_header(content_type: u32, content_flags: u32) -> &'static s
 /// What a PARAM category says, when it says one of the three.
 fn kind_of_category(category: &str) -> Option<Kind> {
     match category.trim().to_ascii_lowercase().as_str() {
-        "gd" => Some(Kind::Base),
-        "gp" => Some(Kind::Patch),
+        // `gdo`, `gpo`: a PS2 Classic on PS4 and its update.
+        "gd" | "gdo" => Some(Kind::Base),
+        "gp" | "gpo" => Some(Kind::Patch),
         "ac" => Some(Kind::Dlc),
         _ => None,
     }
@@ -140,9 +141,9 @@ pub fn classify(content_type: u32, content_flags: u32, category: &str) -> (Kind,
 pub fn classify_category(category: &str) -> (Kind, bool, String) {
     let c = category.trim();
     let kind = match c.to_ascii_lowercase().as_str() {
-        "gp" | "ap" => Some(Kind::Patch),
+        "gp" | "gpo" | "ap" => Some(Kind::Patch),
         "ac" => Some(Kind::Dlc),
-        "gd" | "hg" | "gde" | "gdc" | "gda" | "gdb" | "gdd" => Some(Kind::Base),
+        "gd" | "gdo" | "hg" | "gde" | "gdc" | "gda" | "gdb" | "gdd" => Some(Kind::Base),
         _ => None,
     };
     match kind {

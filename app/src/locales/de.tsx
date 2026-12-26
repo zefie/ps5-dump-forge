@@ -273,6 +273,7 @@ const de: Messages = {
     allFinished: "alle abgeschlossen",
     stages: {
       scan: "Quelle wird gelesen",
+      sums: "Prüfsummen des Dumps werden geprüft",
       preflight: "Vorabprüfung",
       check: "Prüfung",
       plan: "Planung",
@@ -286,6 +287,7 @@ const de: Messages = {
     },
     steps: {
       scan: "Lesen",
+      sums: "Prüfsummen",
       preflight: "Prüfung",
       check: "Prüfung",
       plan: "Planung",
@@ -344,6 +346,8 @@ const de: Messages = {
     stepLeft: (d) => `noch ${d} in diesem Schritt`,
     inStep: (time) => `${time} in diesem Schritt`,
     outputPath: "Ausgabepfad",
+    sumsMatch: (v) => `Prüfsummen stimmen überein: ${v}`,
+    sumsSkipped: (v) => `Prüfsummen nicht geprüft: ${v}`,
     sourceDeleted: (v) => `Quelle gelöscht: ${v}`,
     sourceKept: (v) => `Quelle behalten: ${v}`,
     sourcePartlyDeleted: (v) => `Quelle teilweise gelöscht: ${v}`,
@@ -704,6 +708,8 @@ const de: Messages = {
     compression: "Kompression",
     fullVerify: "Vollständige Prüfung",
     fullVerifyHint: "Liest jedes Byte erneut, um die Ausgabe zu prüfen. Dauert länger.",
+    verifySums: "Prüfsummen des Dumps prüfen",
+    verifySumsHint: "Prüft einen gedumpten Ordner vor dem Erstellen anhand der .sha256-Datei, die ps5-app-dumper daneben gespeichert hat. Bricht ab, wenn eine Datei beschädigt ist oder fehlt. Dauert länger.",
     deleteSource: "Quelle löschen",
     deleteSourceHint: "Nicht rückgängig zu machen. Die Quelle wird erst nach einer erfolgreichen Konvertierung gelöscht.",
     deleteSourceNas: "Ein Spiel auf einem NAS kann von hier aus nicht gelöscht werden.",
@@ -1410,6 +1416,7 @@ const de: Messages = {
     fullVerify: "Vollständige Prüfung: Jedes Byte wird zurückgelesen.",
     deleted: "Die Quelle wird nach einer erfolgreichen Erstellung gelöscht. Kein Rückgängig.",
     deletedUpdate: "Auch das Update wird zusammen mit dem Spiel gelöscht.",
+    sumsChecked: "Der Dump wird zuerst anhand seiner .sha256-Datei geprüft.",
     deletedDlc: "Auch jeder DLC-Ordner wird gelöscht, sobald sein Paket erstellt ist.",
     deletedPs4Pkg: "Lizenz, PlayGo-Daten und Symbole der PS4-.pkg fehlen möglicherweise in der Ausgabe: Mit der Quelle gehen sie verloren.",
     zstdBackport:
@@ -1458,6 +1465,7 @@ const de: Messages = {
     ps4WholeBlocked: "Kann nicht gebaut werden: Die Quelle ist als PS4-Update markiert. Ist es das ganze Spiel mit installiertem Update, schalte den Schalter oben ein; sonst öffne sie in „Bearbeiten“, um die Dateien zu extrahieren.",
     // ps4Update.tsx
     dlcBesideTitle: "DLC neben dem Spiel",
+    dlcOthersTitle: "Andere DLC im selben Ordner",
     dlcBesideSwitch: "Auch die DLC-Pakete erstellen",
     dlcBesideHint: "Jeder DLC wird ein eigenes FPKG im Ausgabeordner: nach dem Spiel installieren. Ein dort vorhandenes Paket bleibt erhalten.",
     dlcBesideSummary: (names: string) => `Erstellt auch die DLC-Pakete: ${names}`,

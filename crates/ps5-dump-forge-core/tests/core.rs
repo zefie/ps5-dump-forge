@@ -82,6 +82,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         strip_dlc_emu: false,
         entitlement_key: None,
         dlc_beside: false,
+        verify_sums: false,
     }
 }
 
@@ -2146,6 +2147,10 @@ fn dlc_folders_beside_a_game_are_packaged() {
     assert_eq!(ids, [&good, &bad]);
     assert_eq!(found[0].name.as_deref(), Some("Pack"));
     assert!(found[0].problem.is_none() && found[1].problem.is_some());
+    // From the DLC folder itself: the others, whichever game's.
+    let alone = ps5_dump_forge_core::inspect(&at).unwrap().dlc_beside;
+    let ids: Vec<_> = alone.iter().map(|d| d.content_id.as_str()).collect();
+    assert_eq!(ids, [bad.as_str(), other]);
 
     let build = |dlc: Vec<String>| {
         let req = ConvertRequest {
@@ -2177,6 +2182,24 @@ fn dlc_folders_beside_a_game_are_packaged() {
         run_hooked(req, "none", |_, _| {})
     };
     let at = |id: &str| root.join(format!("{id}-ac"));
+    // A DLC folder that doesn't match its list fails alone and stays.
+    let fifth = id("DLC0000000000005");
+    add(&fifth, &fifth);
+    let list = format!(
+        "# ps5-app-dumper SHA-256 list 1\n{}  data/dlc.bin\n# end 1 0\n",
+        "00".repeat(32)
+    );
+    std::fs::write(root.join(format!("{fifth}-ac.sha256")), list).unwrap();
+    let req = ConvertRequest {
+        dlc: vec![fifth.clone()],
+        dlc_beside: true,
+        delete_source: true,
+        verify_sums: true,
+        ..request(&src, Format::Pkg, &out)
+    };
+    let err = run_hooked(req, "none", |_, _| {}).unwrap_err();
+    assert!(err.contains("1 different: data/dlc.bin"), "{err}");
+    assert!(at(&fifth).exists() && !out.join(format!("{fifth}.pkg")).exists());
     let (third, fourth) = (id("DLC0000000000003"), id("DLC0000000000004"));
     add(&third, &third);
     add(&fourth, &fourth);
@@ -2808,6 +2831,76 @@ fn delete_source_refused_keeps_the_source_and_the_job_done() {
         .find(|c| c.starts_with("source kept: "));
     assert!(kept.is_some(), "{:?}", report.checks);
     assert!(src.join("eboot.bin").is_file());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// `verify_sums`: a folder is checked against its dumper's list before anything is written.
+#[test]
+fn verify_sums_checks_a_folder_against_its_list() {
+    let root = dir("verify-sums");
+    let src = root.join("src");
+    game(&src);
+    // SHA-256 of `data/zero.bin` (empty) and of `eboot.bin`.
+    let zero = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let eboot = "7bf164c84ab75caea24f2fa74d4ad90bf6259a1d3d46e80b26da8c7598ee6804";
+    let list = |lines: &str, n: usize| {
+        let text = format!("# ps5-app-dumper SHA-256 list 1\n{lines}# end {n} 0\n");
+        std::fs::write(root.join("src.sha256"), text).unwrap();
+    };
+    let convert = |name: &str| {
+        let mut req = request(&src, Format::Exfat, &root.join(name));
+        req.verify_sums = true;
+        run(req)
+    };
+    let (events, result) = convert("none.exfat");
+    let checks = result.unwrap().checks;
+    assert!(
+        checks
+            .iter()
+            .any(|c| c.starts_with("checksums not checked: ")),
+        "{checks:?}"
+    );
+    assert_eq!(announced_stages(&events)[1], "sums");
+
+    list(&format!("{zero}  data/zero.bin\n{eboot}  eboot.bin\n"), 2);
+    let checks = convert("good.exfat").1.unwrap().checks;
+    let line = format!("checksums match: {} (2 files)", src.display());
+    assert!(checks.contains(&line), "{checks:?}");
+
+    list(&format!("{zero}  eboot.bin\n{zero}  gone.bin\n"), 2);
+    let err = convert("bad.exfat").1.unwrap_err();
+    assert!(
+        err.contains("1 different: eboot.bin; 1 missing: gone.bin"),
+        "{err}"
+    );
+    assert!(!root.join("bad.exfat").exists() && stale_parts(&root).is_empty());
+
+    // Fake-signed after the list: what was signed is in `decrypted/`.
+    write(&src, "eboot.bin", b"\x54\x14\xf5\xee signed");
+    list(&format!("{eboot}  eboot.bin\n"), 1);
+    assert!(convert("signed.exfat").1.is_err());
+    write(&src, "decrypted/eboot.bin", b"\x7fELF fake eboot");
+    let req = ConvertRequest {
+        verify_sums: true,
+        ..request(&src, Format::Folder, &root.join("signed"))
+    };
+    let checks = run(req).1.unwrap().checks;
+    assert!(
+        checks.iter().any(|c| c.starts_with("checksums match: ")),
+        "{checks:?}"
+    );
+
+    // Not with a job that only reads.
+    let req = ConvertRequest {
+        verify_sums: true,
+        check: true,
+        ..request(&src, Format::Folder, &root.join("check"))
+    };
+    assert!(
+        run_hooked(req, "none", |_, _| {})
+            .unwrap_err()
+            .contains("verify_sums")
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 

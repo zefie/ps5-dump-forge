@@ -200,6 +200,9 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     let mut tree: Box<dyn SourceTree> = Box::new(tree);
     let (info, findings) = preflight::input(tree.as_mut());
     ctx.progress("scan", 1, 1);
+    if req.verify_sums {
+        crate::sums::run(req, ctx)?;
+    }
     // The target beside the output (the base's stored image kept under the changed files), then
     // the update (at most the target's size) next to it.
     let dir = out.parent().expect("output_path gives a parent");

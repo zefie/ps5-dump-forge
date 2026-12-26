@@ -580,6 +580,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
      already finished (`jobs://restore`: a reload, another viewer's job); not a peer's mirrored job; the
      notified job ids are kept in memory, so each is heard once (ponytail: by id only, so a payload restart
      reusing a notified id isn't heard).
+- Dump checksums (by user request; opt-in; `ConvertRequest.verify_sums`, CLI `--verify-sums`, Build's **Check the dump's checksums**): core `sums.rs`
+  reads ps5-app-dumper's `<folder>.sha256` beside each local folder a conversion reads (source, `patch_base`, each `dlc_beside` folder) and hashes
+  every listed file (4 threads, stage `sums`) after the source is opened and before anything is written. A different, missing, unreadable or
+  `# FAILED` file, or a damaged list, fails the job (one DLC alone); a SELF whose `decrypted/` copy matches is fine (the dumper's rule in
+  `verify-dumps.py`). No list, not a folder or not on this device: a `checksums not checked:` check line, the job goes on. Files the list
+  doesn't name aren't reported. JobList shows both lines by themselves, matched by their English prefix.
 - DLC packages (issue #83, by user decision; PSVIETHOA FPKG Builder's `dlc-from-ini` rule, `[PSAL]` added): core
   `dlc.rs` reads the game root's `dlc_emu.ini` line by line: `[PSAC]` (additional content) and `[PSAL]` (a licence)
   sections with a content id (others, `[PSCONS]`..., are no add-on a package carries), `download_status` (unset:
@@ -601,9 +607,9 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   an FPKG build of a game with DLC links the tool: a warn Summary line while the DLC are left out (`bm.dlcLeftOut`), else a note (`bm.dlcMoved`); `BuildStep.extraJobs` is the DLC folders' (below). Job rows: a violet **DLC · N** tag, named by the game (the PS5 toast too: `<game> DLC`). An existing
   `<content id>.pkg` is kept and logged, never replaced, so a Retry builds only the missing ones. The job reserves
   only its packages and their `.part`s (`dlc_outputs`, also the server's running parts), not the output folder.
-  DLC folders beside a PS5 game (`<content id>-ac`, as ps5-app-dumper leaves them; `dlc::beside`, `Inspection.dlc_beside`, with why one can't
+  DLC folders beside a PS5 or PS4 game (`<content id>-ac`, as ps5-app-dumper leaves them; `dlc::beside`, `Inspection.dlc_beside`, with why one can't
   be packaged: no `param.json`, another content id, a game's classes): `ConvertRequest.dlc_beside` makes `dlc`'s ids those folders. Build's step
-  queues that one job (`extraJobs`) into the output folder before the game's. PS4 ones aren't listed (no writer for an add-on).
+  queues that one job (`extraJobs`) into the output folder before the game's. A DLC folder picked as the source lists every other DLC folder beside it, whichever game's (`dlc::beside` without a title id; by user request: the games are converted already). PS4 ones (`CUSA` ids) are read by `param.sfo` (`ps4::addon_facts`: CATEGORY `ac`, the folder's content id, a file outside `sce_sys`) and written by the same job through `ps4::package`.
   With Delete the source on, that job gets `delete_source` too (`dlc_beside` only; by user request): each folder whose package this job built is checked and deleted
   as a source is (`Ctx.dlc_read`), also when another DLC failed (then only logged); one that failed, whose package was there already, or a cancelled job's, stays; the game is never touched by it.
   A UTF-8 BOM before the ini's first section is dropped; a `[PSAC]` folder's own `param.json` naming another
@@ -1011,17 +1017,17 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - **PS4 packages** (user request; core `ps4.rs`, the format work the vendored upstream `ps4_pkg` reader, `ps4_pkg_write` writer and
   `ps4_merge` `Ps4Merged`): a source is PS4 when a local `.pkg` starts with a bare `\x7FCNT` (`is_ps4_pkg`; `kind` from the peek), or a
   folder/image holds `sce_sys/param.sfo` with a TITLE_ID (else CONTENT_ID's) that isn't `PPSA` and no `param.json` naming a `PPSA` `titleId` (a PS5 game's: never PS4; a PS4 id, ours generated, stays PS4; Dump check skips its missing-`param.json` finding) (`kind` from CATEGORY, `Ps4Kind`: `game`,
-  `patch` (an update), `addon`; any other CATEGORY a game); else the PS5 paths run unchanged. `Inspection.ps4_kind`, `patch: true` for an
+  `patch` (an update), `addon`; any other CATEGORY a game; a PS2 Classic is `gdo`, its update `gpo`, kept `gdo` merged: vendor patch 0038); else the PS5 paths run unchanged. `Inspection.ps4_kind`, `patch: true` for an
   update. A PS4 game has no `param.json` (or one holding only `gameIntent`): `generated` makes it from `param.sfo`
   (`ps4_param::param_json`, `contentVersion` from `APP_VER`) for the title id, names and image plans, and a folder/image target
   gains it. It names no content ID: `ps4::input` takes `CONTENT_ID` from `param.sfo` (Build offers FPKG only with one). Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
   (`ps4::package`: `ps4_pkg_write::write`, its `pfs_image.dat` PFSC zlib-compressed per 64 KiB block at the Kraken level's
   mapping (`ps4::zlib_level`: smallest 9, balanced 6, fast 1, `stored` every block stored, LibOrbisPkg's bytes; a block kept
   compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
-  preflight still asks for every block stored); an add-on only
-  into a folder. Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, module-case fixes,
+  preflight still asks for every block stored); an add-on
+  into a folder, or its folder into a PS4 package (type AC, vendor patch 0037: LibOrbisPkg's `pkg_ps4_ac_data` byte for byte, compared by hand; always a debug licence, with the entitlement key of its `license.info`, else zeros; its `.pkg` reads without `param.sfo`, so into a folder only). Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
-  alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into anything but a folder, `--to pkg` of an update or add-on,
+  alone (`UPDATE_ALONE`: it holds only what it changed), an add-on into an image, `--to pkg` of an update or an add-on's `.pkg`,
   a PS4 `.pkg` edited in place (Edit files rebuilds a PS4 game's `.pkg`: the edited tree through `ps4::package` with `in_place`,
   read back, then `Part::replace`d over the source; its Kraken level maps to zlib as Build's; `ps4::package_check` is `edit_check`'s rebuild half for it),
   a PS4 `.pkg` written on another device, a PS4 game `.pkg` without a root `eboot.bin`. `delete_source` takes a PS4 source too (by user request; the outputs drop a `.pkg`'s licence, PlayGo and icons, so Build's summary warns, `deletedPs4Pkg`). A PS4 add-on `.pkg` whose image holds no files (a licence-style AC) says so (`NO_FILES`). Merge: `ConvertRequest.patch_base` with a PS4 update source (a `.pkg`, or a folder on this device whose `param.sfo` CATEGORY is `gp`: `ps4::is_update`) and the game's local `.pkg`, folder or image as the base (`BASE_GAME`: an archive or anything else is refused; `ps4::open_merged`; stamps both; Workbench's Apply patch and Build's Apply update step; the vendored `Ps4Merged::new` refuses when the title ids differ or the update isn't newer), then any target. A `param.sfo` Forge writes for a PS4 game (the merge's, a plain conversion's into a folder or image (`ps4::with_param_json`, log `PS4: blanked malformed ...`), the PS4 package writer's) has each

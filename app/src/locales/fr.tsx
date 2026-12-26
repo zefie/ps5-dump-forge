@@ -278,6 +278,7 @@ const fr: Messages = {
     allFinished: "toutes terminées",
     stages: {
       scan: "Lecture de la source",
+      sums: "Contrôle des sommes du dump",
       preflight: "Contrôle",
       check: "Contrôle",
       plan: "Planification",
@@ -291,6 +292,7 @@ const fr: Messages = {
     },
     steps: {
       scan: "Lecture",
+      sums: "Sommes",
       preflight: "Contrôle",
       check: "Contrôle",
       plan: "Planification",
@@ -349,6 +351,8 @@ const fr: Messages = {
     stepLeft: (d) => `il reste ${d} pour cette étape`,
     inStep: (time) => `${time} dans cette étape`,
     outputPath: "Chemin de sortie",
+    sumsMatch: (v) => `Les sommes de contrôle correspondent : ${v}`,
+    sumsSkipped: (v) => `Sommes de contrôle non vérifiées : ${v}`,
     sourceDeleted: (v) => `Source supprimée : ${v}`,
     sourceKept: (v) => `Source conservée : ${v}`,
     sourcePartlyDeleted: (v) => `Source supprimée en partie : ${v}`,
@@ -708,6 +712,8 @@ const fr: Messages = {
     compression: "Compression",
     fullVerify: "Vérification complète",
     fullVerifyHint: "Relit chaque octet pour contrôler la sortie. Plus long.",
+    verifySums: "Vérifier les sommes de contrôle du dump",
+    verifySumsHint: "Avant la création, compare un dossier dumpé au fichier .sha256 que ps5-app-dumper a enregistré à côté. S’arrête si un fichier est abîmé ou manquant. Plus long.",
     deleteSource: "Supprimer la source",
     deleteSourceHint: "Irréversible. La source n'est supprimée qu'après une conversion réussie.",
     deleteSourceNas: "Un jeu sur un NAS ne peut pas être supprimé d'ici.",
@@ -1418,6 +1424,7 @@ const fr: Messages = {
     fullVerify: "Vérification complète : chaque octet est relu.",
     deleted: "La source est supprimée après une création réussie. Irréversible.",
     deletedUpdate: "La mise à jour est aussi supprimée, avec le jeu.",
+    sumsChecked: "Le dump est d’abord comparé à son fichier .sha256.",
     deletedDlc: "Chaque dossier de DLC est aussi supprimé une fois son paquet créé.",
     deletedPs4Pkg: "La licence, les données PlayGo et les icônes du .pkg PS4 peuvent manquer dans la sortie : supprimer la source les fait perdre.",
     zstdBackport:
@@ -1467,6 +1474,7 @@ const fr: Messages = {
     ps4WholeBlocked: "Création impossible : la source est marquée comme mise à jour PS4. Si c’est le jeu complet avec sa mise à jour installée, activez l’interrupteur ci-dessus ; sinon, ouvrez-la dans « Modifier » pour en extraire les fichiers.",
     // ps4Update.tsx
     dlcBesideTitle: "DLC à côté du jeu",
+    dlcOthersTitle: "Autres DLC dans le même dossier",
     dlcBesideSwitch: "Créer aussi les paquets DLC",
     dlcBesideHint: "Chaque DLC devient son propre FPKG dans le dossier de sortie : installez-le après le jeu. Un paquet déjà présent est conservé.",
     dlcBesideSummary: (names: string) => `Crée aussi les paquets DLC : ${names}`,

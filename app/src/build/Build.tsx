@@ -564,7 +564,7 @@ export function Build(props: {
             )}
             <section className="card build-step" aria-labelledby={`b-step-${s.id}`}>
               <div className="build-step-head">
-                <h2 id={`b-step-${s.id}`}>{s.title()}</h2>
+                <h2 id={`b-step-${s.id}`}>{s.titleFor?.(ctx) ?? s.title()}</h2>
                 {s.id === fromWorkbenchStep.id && <span className="tag blue">{wb.isNew}</span>}
               </div>
               <ResultSlot.Provider value={s.id === "packs" ? panel : null}>

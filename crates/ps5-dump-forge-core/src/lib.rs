@@ -54,6 +54,7 @@ pub mod remote;
 mod scan;
 mod sdk;
 pub mod smb;
+mod sums;
 mod temp_file;
 mod transfer;
 mod verify;
@@ -325,6 +326,11 @@ pub struct ConvertRequest {
     /// With [`Self::dlc`]: the ids are folders beside the source ([`Inspection::dlc_beside`]), not its `dlc_emu.ini`'s.
     #[serde(default)]
     pub dlc_beside: bool,
+    /// For a conversion or [`Self::dlc_beside`]: each folder read (the source, [`Self::patch_base`], each DLC
+    /// folder) is first checked against its dumper's checksum list, `<folder>.sha256` beside it. A
+    /// difference fails the job (that DLC); no list is a `checksums not checked:` line in [`JobReport::checks`].
+    #[serde(default)]
+    pub verify_sums: bool,
     /// For an archive source that needs one. Never serialized.
     #[serde(default, skip_serializing)]
     pub archive_password: Option<ArchivePassword>,
@@ -742,7 +748,7 @@ pub struct Inspection {
     pub unsigned: Vec<String>,
     /// A newer update of this game dumped as a folder beside it ([`update_beside`]).
     pub update_beside: Option<PathBuf>,
-    /// This PS5 game's DLC dumped as folders beside it.
+    /// This game's DLC dumped as folders beside it; for a DLC folder, every other one there.
     pub dlc_beside: Vec<DlcFolder>,
 }
 

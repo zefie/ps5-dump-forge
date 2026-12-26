@@ -19,8 +19,8 @@ pub(crate) const UPDATE_ALONE: &str = "a PS4 update holds only the files it chan
 pub(crate) const WHOLE_GAME_ONLY: &str = "the whole game with its update installed is converted from a folder, image or archive: not from a .pkg, with a base game, or by another job";
 pub(crate) const WHOLE_GAME_NOT_UPDATE: &str = "the whole game with its update installed is for a PS4 source whose param.sfo says it is an update (CATEGORY gp)";
 pub(crate) const PKG_ONLY_GAME: &str =
-    "only a PS4 game becomes a PS4 package (an add-on goes into a folder)";
-pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on's files go into a folder only";
+    "only a PS4 game, or an add-on's folder, becomes a PS4 package";
+pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on's folder goes into a PS4 .pkg or a folder, its .pkg into a folder only (it reads without its param.sfo)";
 pub(crate) const BASE_GAME: &str = "the game for a PS4 update is its PS4 .pkg, folder or image";
 pub(crate) const NO_FILES: &str = "this PS4 add-on holds no files to convert: it unlocks content in the game (install it with Install)";
 pub(crate) const OPTIONS: &str = "a PS4 game takes no LZ4 or zstd pack, backport, AMPR runtime, metadata, DLC package or DLC strip option";
@@ -49,20 +49,48 @@ pub(crate) fn is_update(path: &Path) -> bool {
 }
 
 fn is_update_folder(path: &Path) -> bool {
+    folder_params(path).is_some_and(|p| kind_of(&p) == Some(Ps4Kind::Patch))
+}
+
+fn kind_of(params: &Params) -> Option<Ps4Kind> {
+    ps4_pkg::sfo_text(params, "CATEGORY").and_then(|c| Ps4Kind::of_category(&c))
+}
+
+/// The `param.sfo` values of a PS4 folder on this device.
+fn folder_params(path: &Path) -> Option<Params> {
     use std::io::Read;
     let sfo = path.join("sce_sys/param.sfo");
     // A FIFO there would block the open.
     if !sfo.is_file() {
-        return false;
+        return None;
     }
     let mut bytes = Vec::new();
     std::fs::File::open(sfo)
         .and_then(|f| f.take(source::MAX_PARAM_BYTES).read_to_end(&mut bytes))
-        .is_ok()
-        && parse_sfo(&bytes).is_some_and(|(params, _)| {
-            ps4_pkg::sfo_text(&params, "CATEGORY")
-                .is_some_and(|c| Ps4Kind::of_category(&c) == Some(Ps4Kind::Patch))
-        })
+        .ok()?;
+    parse_sfo(&bytes).map(|(params, _)| params)
+}
+
+/// The title of the PS4 add-on `id` in the folder `path`, or why it can't be packaged as that add-on.
+pub(crate) fn addon_facts(path: &Path, id: &str) -> anyhow::Result<Option<String>> {
+    let Some(params) = folder_params(path) else {
+        anyhow::bail!("no readable sce_sys/param.sfo");
+    };
+    if ps4_pkg::sfo_text(&params, "CONTENT_ID").as_deref() != Some(id) {
+        anyhow::bail!("its sce_sys/param.sfo is for another content id");
+    }
+    if kind_of(&params) != Some(Ps4Kind::Addon) {
+        anyhow::bail!("it holds a game or an app, not additional content");
+    }
+    let mut tree = crate::convert::open_source(
+        path,
+        Kind::Folder,
+        &std::sync::atomic::AtomicBool::new(false),
+    )?;
+    if let Some(why) = write::refusal(tree.as_mut()) {
+        anyhow::bail!(why);
+    }
+    Ok(ps4_pkg::sfo_text(&params, "TITLE"))
 }
 
 pub(crate) fn open_pkg(path: &Path) -> anyhow::Result<Ps4Package> {
@@ -348,9 +376,13 @@ pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static st
     let pack = req.lz4.is_some() || req.zstd_pack || req.format == Format::Lz4;
     if kind == Ps4Kind::Patch && req.patch_base.is_none() {
         Some(UPDATE_ALONE)
-    } else if kind == Ps4Kind::Addon && (req.format != Format::Folder || pack) {
+    } else if kind == Ps4Kind::Addon
+        && (pack
+            || !matches!(req.format, Format::Folder | Format::Pkg)
+            || req.format == Format::Pkg && is_ps4_pkg(&req.source))
+    {
         Some(ADDON_FOLDER)
-    } else if req.format == Format::Pkg && kind != Ps4Kind::Game {
+    } else if req.format == Format::Pkg && kind == Ps4Kind::Patch && req.patch_base.is_none() {
         Some(PKG_ONLY_GAME)
     } else if pack
         || req.zstd_unpack
@@ -378,11 +410,15 @@ pub(crate) fn zlib_level(level: KrakenLevel) -> u32 {
 }
 
 /// What [`package`] checks of `tree` before writing (Edit's rebuild check too): findings, its bytes and the room it needs.
-pub(crate) fn package_check(source: &Path, tree: &mut dyn SourceTree) -> (Vec<String>, u64, u64) {
+pub(crate) fn package_check(
+    kind: Ps4Kind,
+    source: &Path,
+    tree: &mut dyn SourceTree,
+) -> (Vec<String>, u64, u64) {
     let mut findings: Vec<String> = write::refusal(tree).into_iter().collect();
     // The checks of a folder or image target, on the tree with its param.json.
-    findings.extend(input(Ps4Kind::Game, source, tree).1);
-    if !tree.files().iter().any(|f| f.path == "eboot.bin") {
+    findings.extend(input(kind, source, tree).1);
+    if kind == Ps4Kind::Game && !tree.files().iter().any(|f| f.path == "eboot.bin") {
         findings.push("a PS4 game needs an eboot.bin in its root".into());
     }
     // The image stores every file in 64 KiB blocks.
@@ -396,9 +432,10 @@ pub(crate) fn package_check(source: &Path, tree: &mut dyn SourceTree) -> (Vec<St
     )
 }
 
-/// A PS4 game (or a merged one) written as a PS4 fake package, read back and compared;
+/// A PS4 game (or a merged one) or an add-on's folder written as a PS4 fake package, read back and compared;
 /// `in_place` (Edit's rebuild) puts it over the source once it verifies.
 pub(crate) fn package(
+    kind: Ps4Kind,
     req: &ConvertRequest,
     ctx: &Ctx,
     mut tree: Box<dyn SourceTree>,
@@ -417,7 +454,7 @@ pub(crate) fn package(
         false => preflight::output(&req.source, out, Format::Pkg),
     };
     ctx.progress("check", 1, 1);
-    let (checks, size, room) = package_check(&req.source, tree.as_mut());
+    let (checks, size, room) = package_check(kind, &req.source, tree.as_mut());
     findings.extend(checks);
     let dir = out.parent().expect("output_path gives a parent");
     // U7: so a probe that fails because the drive went away says so.
@@ -942,7 +979,149 @@ mod tests {
             &request(&addon, "exfat", &dir.join("a.exfat")),
             ADDON_FOLDER,
         );
-        refused(&request(&addon, "pkg", &dir.join("a.pkg")), ADDON_FOLDER);
+        // An add-on's folder is packaged; its package reads without a param.sfo, so not again.
+        let pkg = dir.join("a.pkg");
+        let mut req = request(&addon, "pkg", &pkg);
+        req.kraken_level = KrakenLevel::Balanced;
+        run(&req).unwrap();
+        let peek = ps4_pkg::peek_path(&pkg).unwrap().unwrap();
+        assert_eq!(
+            (peek.kind, peek.content_id.as_str()),
+            (Ps4Kind::Addon, CONTENT_ID)
+        );
+        let back = dir.join("a-back");
+        run(&request(&pkg, "folder", &back)).unwrap();
+        assert_eq!(tree(&back)["dlc/x.bin"], data(1, 10));
+        refused(&request(&pkg, "pkg", &dir.join("b.pkg")), ADDON_FOLDER);
+        let bare = dir.join("bare");
+        game(&bare, "01.00", "ac", &[]);
+        refused(
+            &request(&bare, "pkg", &dir.join("c.pkg")),
+            "holds no files of its own",
+        );
+    }
+
+    /// A PS2 Classic (CATEGORY `gdo`) and its update (`gpo`): packaged, found, merged, and still a PS2 Classic.
+    #[test]
+    fn a_ps2_classic_is_a_game() {
+        let dir = crate::test_dir("ps4-ps2-classic");
+        let category = |p: &Path| {
+            let info = ps4_pkg::peek_path(p).unwrap().unwrap();
+            assert_eq!(info.kind, Ps4Kind::Game);
+            ps4_pkg::sfo_text(&info.params, "CATEGORY").unwrap()
+        };
+        let src = dir.join("CUSA01234-app0_Classic");
+        game(&src, "01.00", "gdo", &files_v1());
+        let alone = dir.join("alone.pkg");
+        run(&request(&src, "pkg", &alone)).unwrap();
+        assert_eq!(category(&alone), "gdo");
+
+        let update = dir.join("CUSA01234-patch0_Classic");
+        game(&update, "01.01", "gpo", &[("data/a.bin", data(9, 500))]);
+        refused(
+            &request(&update, "pkg", &dir.join("u.pkg")),
+            "holds only the files it changed",
+        );
+        let found = crate::inspect(&src).unwrap();
+        assert_eq!(found.ps4_kind, Some(Ps4Kind::Game));
+        assert_eq!(found.update_beside, Some(update.clone()));
+        for (name, base) in [("folder", &src), ("pkg", &alone)] {
+            let out = dir.join(format!("merged-{name}.pkg"));
+            run(&ConvertRequest {
+                patch_base: Some(base.clone()),
+                ..request(&update, "pkg", &out)
+            })
+            .unwrap();
+            assert_eq!(category(&out), "gdo");
+        }
+        // Dumped with its update installed.
+        let whole = dir.join("whole.pkg");
+        run(&ConvertRequest {
+            whole_game: true,
+            ..request(&update, "pkg", &whole)
+        })
+        .map(|_| ())
+        .unwrap_err();
+        game(&update, "01.01", "gpo", &files_v1());
+        run(&ConvertRequest {
+            whole_game: true,
+            ..request(&update, "pkg", &whole)
+        })
+        .unwrap();
+        assert_eq!(category(&whole), "gdo");
+    }
+
+    /// A PS4 game's DLC folders are found beside it and packaged; Delete the source takes those built.
+    #[test]
+    fn dlc_folders_beside_a_ps4_game_are_packaged() {
+        let dir = crate::test_dir("ps4-dlc-beside");
+        let src = dir.join("CUSA01234-app0_Test");
+        game(&src, "01.00", "gd", &files_v1());
+        let id = |n: u32| format!("UP0000-CUSA01234_00-TESTDLC00000000{n}");
+        let add = |id: &str, own: &str, category: &str| {
+            let at = dir.join(format!("{id}-ac"));
+            let sfo = param_sfo(&[
+                ("CATEGORY", SfoField::Text(category, 4)),
+                ("CONTENT_ID", SfoField::Text(own, 48)),
+                ("TITLE", SfoField::Text("Extra", 128)),
+                ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
+            ])
+            .unwrap();
+            put(&at, "sce_sys/param.sfo", &sfo);
+            put(&at, "dlc/x.bin", &data(3, 100_000));
+            at
+        };
+        let good = add(&id(1), &id(1), "ac");
+        add(&id(2), &id(1), "ac");
+        add(&id(3), &id(3), "gd");
+        put(&dir.join(format!("{}-ac", id(4))), "dlc/x.bin", b"x");
+        let found = crate::inspect(&src).unwrap().dlc_beside;
+        let problems: Vec<bool> = found.iter().map(|d| d.problem.is_some()).collect();
+        assert_eq!(problems, [false, true, true, true], "{found:?}");
+        assert_eq!(found[0].name.as_deref(), Some("Extra"));
+        // A DLC folder on its own needs no game: the others there are listed, another game's too.
+        let other = "UP0000-CUSA09999_00-TESTDLC000000001";
+        add(other, other, "ac");
+        let alone = crate::inspect(&good).unwrap();
+        assert!(alone.additional_content && alone.ps4_kind == Some(Ps4Kind::Addon));
+        let ids: Vec<_> = (alone.dlc_beside.iter())
+            .map(|d| d.content_id.clone())
+            .collect();
+        assert_eq!(ids, [id(2), id(3), id(4), other.to_string()]);
+        let theirs = dir.join("theirs");
+        std::fs::create_dir_all(&theirs).unwrap();
+        run(&ConvertRequest {
+            dlc: vec![other.into()],
+            dlc_beside: true,
+            ..request(&good, "pkg", &theirs)
+        })
+        .unwrap();
+        assert!(theirs.join(format!("{other}.pkg")).is_file());
+
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let jobs = crate::Jobs::new(move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        });
+        jobs.start(ConvertRequest {
+            dlc: vec![id(1)],
+            dlc_beside: true,
+            delete_source: true,
+            ..request(&src, "pkg", &out)
+        });
+        let report = loop {
+            if let Event::Done { result, .. } = rx.recv().unwrap() {
+                break result.unwrap();
+            }
+        };
+        assert_eq!(report.files, 1);
+        assert!(!good.exists() && src.exists());
+        let back = dir.join("back");
+        let pkg = out.join(format!("{}.pkg", id(1)));
+        run(&request(&pkg, "folder", &back)).unwrap();
+        assert_eq!(tree(&back)["dlc/x.bin"], data(3, 100_000));
     }
 
     /// A merge deletes its update and its game once the output is in place, folders and packages alike.

@@ -214,6 +214,7 @@ mod tests {
             strip_dlc_emu: false,
             entitlement_key: None,
             dlc_beside: false,
+            verify_sums: false,
         }
     }
 

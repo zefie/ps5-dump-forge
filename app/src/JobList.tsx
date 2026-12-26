@@ -76,9 +76,20 @@ const SOURCE_DELETED = "source deleted: ";
 const SOURCE_KEPT = "source kept: ";
 const SOURCE_PARTLY = "source partly deleted: ";
 
+/** Core's `checksums match: <folder>` or `checksums not checked: <reason>` line. */
+function sumsLine(c: string): { ok: boolean; text: string } | null {
+  if (c.startsWith(SUMS_MATCH)) return { ok: true, text: c.slice(SUMS_MATCH.length) };
+  if (c.startsWith(SUMS_SKIPPED)) return { ok: false, text: c.slice(SUMS_SKIPPED.length) };
+  return null;
+}
+const SUMS_MATCH = "checksums match: ";
+const SUMS_SKIPPED = "checksums not checked: ";
+/** A line shown by itself, not among the output's checks. */
+const isNote = (c: string) => !!sourceLine(c) || !!sumsLine(c);
+
 /** Verify reads the output back, compress and measure count the bytes they took in, the rest write. */
 function rateLabel(t: T, stage: string): string {
-  if (stage === "verify") return t.rate.read;
+  if (stage === "verify" || stage === "sums") return t.rate.read;
   if (stage === "compress" || stage === "measure") return t.rate.compress;
   if (stage === "pack") return t.rate.pack;
   return t.rate.write;
@@ -256,6 +267,7 @@ const JobCard = memo(function JobCard(props: {
   const transfer = job.request?.transfer?.length ? job.request.transfer : null;
   const install = job.request?.install ?? null;
   const sourceNotes = result && "Ok" in result ? sourceLines(result.Ok.checks) : [];
+  const sumsNotes = result && "Ok" in result ? result.Ok.checks.map(sumsLine).filter((l) => l !== null) : [];
   const failedHere = !!result && "Err" in result && !cancelled;
   const crumbs = job.stages?.length && (running || failedHere) ? <Crumbs job={job} /> : null;
   const report = result && "Ok" in result ? result.Ok : null;
@@ -406,7 +418,7 @@ const JobCard = memo(function JobCard(props: {
                 <span>{coverage(t, result.Ok.verify)}</span>
               </li>
             )}
-            {result.Ok.checks.filter((c) => !sourceLine(c)).map((c, i) => (
+            {result.Ok.checks.filter((c) => !isNote(c)).map((c, i) => (
               <li key={i}>
                 <Icon name="check" />
                 <span className="backend">{readable(c)}</span>
@@ -415,6 +427,13 @@ const JobCard = memo(function JobCard(props: {
           </ul>
         </details>
       )}
+      {/* The source against its dumper's checksum list. */}
+      {sumsNotes.map((n, i) => (
+        <p key={i} className={n.ok ? "note-line muted" : "note-line warn"}>
+          <Icon name={n.ok ? "check" : "warn"} />
+          <span className="backend">{n.ok ? t.sumsMatch(readable(n.text)) : t.sumsSkipped(readable(n.text))}</span>
+        </p>
+      ))}
       {/* Delete the source after a successful conversion: what became of it (the job stays Ok). */}
       {sourceNotes.map((sourceNote, i) => (
         <p key={i} className={sourceNote.deleted ? "note-line muted" : "note-line warn"}>
@@ -712,7 +731,7 @@ function Crumbs({ job }: { job: Job }) {
 }
 
 function verifiedTitle(t: T, r: JobReport): string {
-  const n = r.checks.filter((c) => !sourceLine(c)).length;
+  const n = r.checks.filter((c) => !isNote(c)).length;
   if (!r.verify) return t.verifiedPlain(n);
   return r.verify.mode === "full" ? t.verifiedFull(n) : t.verifiedFast(n);
 }

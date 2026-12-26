@@ -447,7 +447,10 @@ impl Inner {
             let ran = catch_unwind(AssertUnwindSafe(|| crate::convert::run(request, &ctx)));
             dlc_read.replace(ctx.dlc_read.take());
             match ran {
-                Ok(result) => result.map(|report| (report, ctx.read.take())),
+                Ok(result) => result.map(|mut report| {
+                    report.checks.extend(ctx.sums.take());
+                    (report, ctx.read.take())
+                }),
                 Err(panic) => {
                     let msg = panic
                         .downcast_ref::<&str>()
@@ -689,6 +692,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) read: RefCell<Vec<crate::delete::ReadSource>>,
     /// The same of each DLC folder packaged: (folder, its package, what was read).
     pub(crate) dlc_read: RefCell<Vec<(PathBuf, PathBuf, crate::delete::ReadSource)>>,
+    /// [`crate::sums::run`]'s lines for the report.
+    pub(crate) sums: RefCell<Vec<String>>,
     /// [`Ctx::fix_stages`] was called.
     stages_fixed: Cell<bool>,
 }
@@ -715,6 +720,7 @@ impl<'a> Ctx<'a> {
             replace_guard: None,
             read: RefCell::new(Vec::new()),
             dlc_read: RefCell::new(Vec::new()),
+            sums: RefCell::new(Vec::new()),
             stages_fixed: Cell::new(false),
         }
     }

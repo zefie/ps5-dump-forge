@@ -1,0 +1,344 @@
+diff --git a/ps5upload-fpkg/src/license.rs b/ps5upload-fpkg/src/license.rs
+index 77442e4a39bca6dbfdc983207a4db40834ead7c4..9525645d2fff5e9d95d0ea38e1c9856c10bcfd10 100644
+--- a/ps5upload-fpkg/src/license.rs
++++ b/ps5upload-fpkg/src/license.rs
+@@ -45,6 +45,16 @@ pub fn license_dat_for(
+     dat(content_id, drm_type, content_type, None)
+ }
+ 
++/// The debug `license.dat` and `license.info` of a PS4 add-on (`pkg_ps4_ac_data`), as LibOrbisPkg writes them.
++pub fn ps4_license_ac(content_id: &str, key: [u8; 16]) -> (Vec<u8>, Vec<u8>) {
++    let mut info = license_info_for(content_id, 0x1B);
++    info[48..64].copy_from_slice(&key);
++    (
++        dat(content_id, 0xF, 0x1B, Some(key)).to_vec(),
++        info.to_vec(),
++    )
++}
++
+ /// The additional-content licence LibProsperoPkg writes: type 33, `d[86..88]` 0, `key` in the secret.
+ pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
+     dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index f81e4088e5b1f8d069eb7162543295649d045fa6..45ef7e5fb6a9627268a240cf9b4292b57dafa81c 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -26,7 +26,11 @@
+ //! files of any folder named `sce_sys`); the licence a game already has is kept (Alembic's
+ //! choice). Where neither applies, the package is LibOrbisPkg's byte for byte (tests).
+ //!
+-//! Only a game (CATEGORY `gd`). An update (`gp`) is refused: LibOrbisPkg's own project check
++//! An add-on with files (CATEGORY `ac`, LibOrbisPkg's `pkg_ps4_ac_data`) is written too: type AC,
++//! no PlayGo entries, no keystone, no least image size, and always a debug licence, which carries
++//! the entitlement key of the licence it had (else zeros).
++//!
++//! Otherwise only a game (CATEGORY `gd`). An update (`gp`) is refused: LibOrbisPkg's own project check
+ //! refuses one, Alembic writes none, and real updates differ (another content type, PlayGo
+ //! files, delta info), so nothing here could be checked against a writer that is known to
+ //! work; a game merged with its update is a game, and packages as one.
+@@ -48,7 +52,7 @@ use num_bigint::BigUint;
+ use sha2::{Digest, Sha256};
+ 
+ use crate::crypto::{hmac_sha256, XtsKeys, DEFAULT_PASSCODE};
+-use crate::ps4_pkg::package_key;
++use crate::ps4_pkg::{package_key, Ps4Kind};
+ use crate::source::SourceTree;
+ use crate::workshop;
+ use crate::xts::Xts;
+@@ -58,6 +62,7 @@ const BS: u64 = 0x10000;
+ const SECTOR: u64 = 0x1000;
+ const BODY_OFFSET: u64 = 0x2000;
+ const CONTENT_TYPE_GD: u32 = 0x1A;
++const CONTENT_TYPE_AC: u32 = 0x1B;
+ const DRM_PS4: u32 = 0xF;
+ /// Blocks read, signed and encrypted together: 8 MiB.
+ const BATCH: usize = 128;
+@@ -1629,6 +1634,8 @@ pub struct Options {
+ /// What [`write`] made.
+ #[derive(Debug, Clone)]
+ pub struct Written {
++    /// A game or an add-on.
++    pub kind: Ps4Kind,
+     pub content_id: String,
+     pub title: Option<String>,
+     pub title_id: Option<String>,
+@@ -1677,10 +1684,14 @@ fn game_sfo(tree: &mut dyn SourceTree) -> Result<(String, Sfo)> {
+             )
+         }
+         "ac" => {
+-            return format_err(
+-                "this is a PS4 add-on (CATEGORY ac), and only a game can be made into a PS4 \
+-                 package here",
+-            )
++            // sce_sys is the container's: without another file its image would be empty.
++            let holds = |p: &str| !p.to_ascii_lowercase().starts_with("sce_sys/");
++            if !tree.files().iter().any(|f| holds(&f.path)) {
++                return format_err(
++                    "this PS4 add-on holds no files of its own: it only unlocks content in the \
++                     game",
++                );
++            }
+         }
+         other => {
+             return format_err(format!(
+@@ -1844,6 +1855,7 @@ struct Header {
+     main_ent_data_size: u32,
+     body_size: u64,
+     content_id: String,
++    content_type: u32,
+     promote_size: u32,
+     sc_entries1: [u8; 32],
+     sc_entries2: [u8; 32],
+@@ -1870,7 +1882,7 @@ impl Header {
+         put_be64(h, 0x28, self.body_size);
+         h[0x40..0x40 + self.content_id.len()].copy_from_slice(self.content_id.as_bytes());
+         put_be32(h, 0x70, DRM_PS4);
+-        put_be32(h, 0x74, CONTENT_TYPE_GD);
++        put_be32(h, 0x74, self.content_type);
+         put_be32(h, 0x78, 0x0A00_0000); // Unk_x8000000 | GD_AC
+         put_be32(h, 0x7C, self.promote_size);
+         put_be32(h, 0x80, 0x2016_1020);
+@@ -1948,6 +1960,12 @@ pub fn write(
+     let passcode = DEFAULT_PASSCODE;
+     let (sfo_path, mut sfo) = game_sfo(tree)?;
+     let content_id = sfo.display("CONTENT_ID");
++    let addon = sfo.display("CATEGORY") == "ac";
++    let content_type = if addon {
++        CONTENT_TYPE_AC
++    } else {
++        CONTENT_TYPE_GD
++    };
+     let text = |s: &Sfo, k: &str| Some(s.display(k).trim().to_string()).filter(|t| !t.is_empty());
+     let title = text(&sfo, "TITLE");
+     let title_id = text(&sfo, "TITLE_ID");
+@@ -2141,10 +2159,14 @@ pub fn write(
+     let mut files: Vec<Expected> = Vec::new();
+     let mut fs = w.fs;
+     // A game needs a keystone; the one for the passcode when it has none.
+-    let made_keystone = !fs.dirs[sce_sys]
+-        .files
+-        .iter()
+-        .any(|f| fs.files[*f].name == "keystone");
++    let made_keystone = !addon
++        && !fs.dirs[sce_sys]
++            .files
++            .iter()
++            .any(|f| fs.files[*f].name == "keystone");
++    // Its entries aren't in the image, and an add-on reads as its image alone.
++    let bare_sce_sys =
++        addon && fs.dirs[sce_sys].files.is_empty() && fs.dirs[sce_sys].dirs.is_empty();
+     if made_keystone {
+         let keystone = keys::PS4_KEYSTONE.to_vec();
+         fs.add_file(FsFile {
+@@ -2177,8 +2199,18 @@ pub fn write(
+         }
+         _ => None,
+     };
++    // An add-on's own licence may be a retail one: a debug one with its entitlement key.
++    let ac_key = kept
++        .as_ref()
++        .map(|(_, info)| info)
++        .filter(|i| i[..36] == *content_id.as_bytes() && i[0x44..0x48] == [0, 0, 0, 0x1B])
++        .map_or([0u8; 16], |i| i[0x30..0x40].try_into().expect("16 bytes"));
++    let kept = kept.filter(|_| !addon);
+     let made_licence = kept.is_none();
+     let (licence, licence_info) = kept.unwrap_or_else(|| {
++        if addon {
++            return license::ps4_license_ac(&content_id, ac_key);
++        }
+         (
+             license::license_dat_for(&content_id, DRM_PS4 as u16, CONTENT_TYPE_GD as u16).to_vec(),
+             license::license_info_for(&content_id, CONTENT_TYPE_GD as u16).to_vec(),
+@@ -2199,7 +2231,7 @@ pub fn write(
+         PfsProps {
+             sign: false,
+             encrypt: false,
+-            min_blocks: 0x55,
++            min_blocks: if addon { 0 } else { 0x55 },
+             time,
+             ekpfs: [0; 32],
+             seed: [0; 16],
+@@ -2226,9 +2258,10 @@ pub fn write(
+     const K_METAS: usize = 3;
+     const K_DIGESTS: usize = 4;
+     const K_NAMES: usize = 5;
++    // A game's only: an add-on has no PlayGo entries.
+     const K_CHUNK_DAT: usize = 6;
+     const K_CHUNK_SHA: usize = 7;
+-    const K_SFO: usize = 11;
++    let k_sfo = if addon { 8 } else { 11 };
+     let mut entries = vec![
+         Entry::new(0x10, None, entry_keys(&content_id, passcode)),
+         Entry::new(0x20, None, mt_wrap(&keys::PS4_FAKE_MODULUS, &ekpfs)),
+@@ -2236,18 +2269,24 @@ pub fn write(
+         Entry::new(0x100, None, Vec::new()),
+         Entry::new(0x1, None, Vec::new()),
+         Entry::new(0x200, None, Vec::new()),
+-        Entry::new(0x1001, Some("playgo-chunk.dat"), vec![0u8; 416]),
+-        Entry::new(0x1002, Some("playgo-chunk.sha"), Vec::new()),
+-        Entry::new(
+-            0x1003,
+-            Some("playgo-manifest.xml"),
+-            MANIFEST.as_bytes().to_vec(),
+-        ),
++    ];
++    if !addon {
++        entries.extend([
++            Entry::new(0x1001, Some("playgo-chunk.dat"), vec![0u8; 416]),
++            Entry::new(0x1002, Some("playgo-chunk.sha"), Vec::new()),
++            Entry::new(
++                0x1003,
++                Some("playgo-manifest.xml"),
++                MANIFEST.as_bytes().to_vec(),
++            ),
++        ]);
++    }
++    entries.extend([
+         Entry::new(0x400, None, licence),
+         Entry::new(0x401, None, licence_info),
+         Entry::new(0x1000, Some("param.sfo"), Vec::new()),
+         Entry::new(0x409, None, vec![0u8; 0x2000]),
+-    ];
++    ]);
+     for (id, name, data) in file_entries {
+         entries.push(Entry::new(id, Some(&name), data));
+     }
+@@ -2287,6 +2326,7 @@ pub fn write(
+     let mut pfsc_size = pfsc.len() as u64 + inner_size;
+     let mut header = Header {
+         content_id: content_id.clone(),
++        content_type,
+         ..Header::default()
+     };
+     let mut sfo_out;
+@@ -2341,7 +2381,7 @@ pub fn write(
+         });
+         sfo_out = sfo.write();
+         blanked = crate::ps4_merge::blank_addcont(&mut sfo_out);
+-        entries[K_SFO].data = sfo_out.clone();
++        entries[k_sfo].data = sfo_out.clone();
+ 
+         // Offsets and sizes (BuildPkg's second pass). LibOrbisPkg reserves the PlayGo chunk
+         // digests' room from an estimate made before the entries are laid out and gives up when the
+@@ -2366,7 +2406,7 @@ pub fn write(
+                 entries[i].offset = offset as u32;
+                 let size = if i == K_METAS {
+                     (count * 32) as u64
+-                } else if i == K_CHUNK_SHA {
++                } else if !addon && i == K_CHUNK_SHA {
+                     // Estimated from the entries so far (metas: one per entry up to this one).
+                     let sum: u64 = (0..count)
+                         .map(|j| {
+@@ -2400,6 +2440,9 @@ pub fn write(
+             header.pfs_offset = BODY_OFFSET + header.body_size;
+             header.pfs_size = pfs_size;
+             header.package_size = header.body_size + BODY_OFFSET + pfs_size;
++            if addon {
++                break;
++            }
+             let chunk_sha = 4 * (header.package_size / BS);
+             if chunk_sha > u64::from(entries[K_CHUNK_SHA].size) {
+                 if chunk_room >= chunk_sha {
+@@ -2470,7 +2513,8 @@ pub fn write(
+     // Read back: the image's digests and the PlayGo chunk digests.
+     {
+         let mut whole = Sha256::new();
+-        let chunks = &mut entries[K_CHUNK_SHA].data;
++        // None in an add-on.
++        let mut chunks = (!addon).then(|| &mut entries[K_CHUNK_SHA].data);
+         let mut buf = vec![0u8; BATCH * BS as usize];
+         let mut done = 0u64;
+         progress(Step::Hash, 0, pfs_size);
+@@ -2500,6 +2544,9 @@ pub fn write(
+                 }
+             }
+             for (k, d) in digests.iter().enumerate() {
++                let Some(chunks) = chunks.as_mut() else {
++                    break;
++                };
+                 let at = ((first + k as u64) * 4) as usize;
+                 chunks[at..at + 4].copy_from_slice(d);
+             }
+@@ -2526,7 +2573,7 @@ pub fn write(
+         let mut content = vec![0u8; 56];
+         content[..36].copy_from_slice(content_id.as_bytes());
+         put_be32(&mut content, 48, DRM_PS4);
+-        put_be32(&mut content, 52, CONTENT_TYPE_GD);
++        put_be32(&mut content, 52, content_type);
+         content.extend_from_slice(&header.pfs_image_digest);
+         content.extend_from_slice(&major_digest);
+         let content_digest = sha256(&content);
+@@ -2631,7 +2678,7 @@ pub fn write(
+             sha256: sha,
+         });
+     }
+-    for e in &entries {
++    for e in entries.iter().filter(|_| !addon) {
+         let name = match (e.id, &e.name) {
+             (0x400, _) => "license.dat".to_string(),
+             (0x401, _) => "license.info".to_string(),
+@@ -2649,8 +2696,12 @@ pub fn write(
+     }
+     files.sort_by(|a, b| a.path.cmp(&b.path));
+     let mut empty_dirs = w.empty_dirs;
++    if bare_sce_sys && !empty_dirs.iter().any(|d| d == "sce_sys") {
++        empty_dirs.push("sce_sys".into());
++    }
+     empty_dirs.sort();
+     Ok(Written {
++        kind: if addon { Ps4Kind::Addon } else { Ps4Kind::Game },
+         content_id,
+         title,
+         title_id,
+@@ -2893,8 +2944,8 @@ pub fn read_back(
+     )
+     .map_err(|e| Error::Format(format!("the package could not be read back: {e}")))?;
+     let info = p.info();
+-    if info.content_id != written.content_id || info.kind != crate::ps4_pkg::Ps4Kind::Game {
+-        return format_err("the package read back as something other than the game written");
++    if info.content_id != written.content_id || info.kind != written.kind {
++        return format_err("the package read back as something other than what was written");
+     }
+     let got: Vec<(String, u64)> = p.files().iter().map(|f| (f.path.clone(), f.size)).collect();
+     let want: Vec<(String, u64)> = written
+@@ -3049,6 +3100,40 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&d);
+     }
+ 
++    /// Pinned from the writer whose add-on package matched LibOrbisPkg's `pkg_build` byte for byte.
++    #[test]
++    fn ps4_addon_package_bytes_are_pinned() {
++        let d = dir("addon");
++        let src = d.join("src");
++        game(&src);
++        std::fs::remove_file(src.join("eboot.bin")).unwrap();
++        let cid = "UP0000-CUSA01234_00-TESTDLC000000001";
++        let sfo = param_sfo(&[
++            ("CATEGORY", SfoField::Text("ac", 4)),
++            ("CONTENT_ID", SfoField::Text(cid, 48)),
++            ("TITLE", SfoField::Text("Test DLC", 128)),
++            ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
++        ])
++        .unwrap();
++        std::fs::write(src.join("sce_sys/param.sfo"), sfo).unwrap();
++        let (dat, info) = license::ps4_license_ac(cid, [7; 16]);
++        std::fs::write(src.join("sce_sys/license.dat"), dat).unwrap();
++        std::fs::write(src.join("sce_sys/license.info"), &info).unwrap();
++        let (path, written) = build(&d, 0);
++        assert_eq!(written.kind, Ps4Kind::Addon);
++        assert!(written.files.iter().all(|f| !f.path.starts_with("sce_sys")));
++        let hex: String = sha256(&std::fs::read(&path).unwrap())
++            .iter()
++            .map(|b| format!("{b:02x}"))
++            .collect();
++        assert_eq!(
++            hex,
++            "d95d51a6dcd42b839184bebe4ac219ea2087c0eb707dd62096f17f07b37bacc2"
++        );
++        build(&d, 6);
++        let _ = std::fs::remove_dir_all(&d);
++    }
++
+     #[test]
+     fn ps4_stored_package_bytes_are_pinned() {
+         let d = dir("pin");

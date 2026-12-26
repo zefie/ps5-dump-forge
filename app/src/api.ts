@@ -104,6 +104,8 @@ export interface ConvertRequest {
   install?: string;
   /** Non-empty: the job builds these DLC's own `.pkg` files (content ids the source's dlc_emu.ini lists) into the folder `output`. */
   dlc?: string[];
+  /** Check each dumped folder read against `<folder>.sha256` beside it first; `checks` then say `checksums match:` or `checksums not checked:`. */
+  verify_sums?: boolean;
   /** With `dlc`: folders beside `source` (`Inspection.dlc_beside`), not its dlc_emu.ini's. */
   dlc_beside?: boolean;
   /** Set: a metadata recovery edit of `source` (`url` null: param.json's versionFileUri). */

@@ -190,6 +190,14 @@ pub fn with_category(sfo: &[u8], category: &str) -> Result<(Vec<u8>, Vec<String>
     Err(bad())
 }
 
+/// The CATEGORY of the game an update of CATEGORY `update` is for: a PS2 Classic (`gpo`) stays one.
+fn game_category(update: &str) -> &'static str {
+    match update.trim().eq_ignore_ascii_case("gpo") {
+        true => "gdo",
+        false => "gd",
+    }
+}
+
 impl Ps4Merged {
     /// `update` merged over `game`, after the checks in the module docs.
     pub fn new(mut game: Box<dyn SourceTree>, mut update: Box<dyn SourceTree>) -> Result<Self> {
@@ -279,7 +287,8 @@ impl Ps4Merged {
             }
             from.insert(f.path.clone(), (Side::Update, f.path.clone()));
         }
-        let (sfo, blanked) = with_category(&update_sfo, "gd")?;
+        let (sfo, blanked) =
+            with_category(&update_sfo, game_category(&category(&update_params).1))?;
         if let Some(f) = files.iter_mut().find(|f| f.path == update_sfo_path) {
             f.size = sfo.len() as u64;
         }
@@ -395,7 +404,7 @@ impl Ps4WholeGame {
                  {category:?}"
             ));
         }
-        let sfo = with_category(&bytes, "gd")?.0;
+        let sfo = with_category(&bytes, game_category(&category))?.0;
         let mut files = inner.files().to_vec();
         if let Some(f) = files.iter_mut().find(|f| f.path == path) {
             f.size = sfo.len() as u64;

@@ -542,7 +542,11 @@ fn check_rebuild(
     findings.extend(input);
     let sized = match kind {
         Kind::Pkg if ps4.is_some() => {
-            let (checks, size, room) = crate::ps4::package_check(&image, tree.as_mut());
+            let (checks, size, room) = crate::ps4::package_check(
+                ps5upload_fpkg::ps4_pkg::Ps4Kind::Game,
+                &image,
+                tree.as_mut(),
+            );
             findings.extend(checks);
             Some((size, room))
         }

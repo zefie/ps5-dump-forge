@@ -1,4 +1,4 @@
-// Build's DLC step: the DLC dumped as folders beside a PS5 game, each an FPKG of its own, one job queued before the game's.
+// Build's DLC step: the DLC dumped as folders beside a game (or beside a DLC folder picked by itself), each an FPKG of its own, one job queued before the game's.
 
 import { msg, useMessages } from "../i18n";
 import { setPrefs, usePrefs, getPrefs } from "../prefs";
@@ -13,9 +13,10 @@ export const builds = (c: DeriveCtx) => c.format === "pkg" && getPrefs().buildDl
 export const dlcBesideStep = defineStep<object>({
   id: "dlcbeside",
   title: () => msg().build.dlcBesideTitle,
+  titleFor: (c) => (c.ins?.additional_content ? msg().build.dlcOthersTitle : null),
   initial: {},
   // An add-on package goes with an installed game.
-  available: (c) => c.format === "pkg" && !!c.ins?.dlc_beside?.length,
+  available: (c) => c.format === "pkg" && !c.ins?.patch && !!c.ins?.dlc_beside?.length,
   Body: function Body({ ctx }) {
     const t = useMessages().build;
     const { buildDlc } = usePrefs();
@@ -51,6 +52,7 @@ export const dlcBesideStep = defineStep<object>({
             inner: null,
             remove_backport: false,
             full_verify: req.full_verify,
+            ...(req.verify_sums && { verify_sums: true }),
             // Each folder goes once its own package is built.
             ...(req.delete_source && { delete_source: true }),
             lz4: null,

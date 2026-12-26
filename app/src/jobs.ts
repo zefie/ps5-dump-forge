@@ -196,10 +196,10 @@ export function timeLeft(j: Job): { ms: number; step: boolean } | undefined {
 }
 
 /** Stages whose time grows with their bytes: only these show speed and time left. */
-const BYTE_STAGES = new Set(["compress", "write", "measure", "pack", "verify", "install"]);
+const BYTE_STAGES = new Set(["sums", "compress", "write", "measure", "pack", "verify", "install"]);
 
 /** A stage's share of the job's bytes and its segment's width in the bar. */
-export const STAGE_WEIGHT: Record<string, number> = { compress: 4, write: 4, measure: 3, pack: 3, install: 4, verify: 2 };
+export const STAGE_WEIGHT: Record<string, number> = { sums: 2, compress: 4, write: 4, measure: 3, pack: 3, install: 4, verify: 2 };
 export function stageWeight(stage: string): number {
   return STAGE_WEIGHT[stage] ?? 1;
 }

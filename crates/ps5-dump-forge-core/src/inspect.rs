@@ -9,6 +9,7 @@ use anyhow::{Context, anyhow, bail};
 use ps5_dump_forge_fpkg::FpkgSource;
 use ps5_dump_forge_pfs::{PfsHeader, PfsSource};
 use ps5upload_fpkg::exfat::ExFat;
+use ps5upload_fpkg::ps4_pkg::Ps4Kind;
 use ps5upload_fpkg::{PkgFile, fih};
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
@@ -163,7 +164,7 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         None => preflight::input(tree.as_mut()),
     };
     // A PS4 update holds only what it changed, as a LIH patch does.
-    patch |= ps4 == Some(ps5upload_fpkg::ps4_pkg::Ps4Kind::Patch);
+    patch |= ps4 == Some(Ps4Kind::Patch);
     // A patch lists only what it carries whole (eboot.bin often not): its root is no game's.
     if patch {
         info.additional_content = false;
@@ -316,8 +317,22 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         _ => None,
     };
     let dlc_beside = match &info.title_id {
-        Some(id) if !net && !patch && ps4.is_none() && !info.additional_content => {
-            crate::dlc::beside(path, id)
+        // A PS4 "update" that isn't a `.pkg` may be the whole game (`whole_game`): the page decides.
+        Some(id)
+            if !net
+                && !info.additional_content
+                && match ps4 {
+                    None => !patch,
+                    Some(Ps4Kind::Game) => true,
+                    Some(Ps4Kind::Patch) => kind != Kind::Pkg,
+                    Some(Ps4Kind::Addon) => false,
+                } =>
+        {
+            crate::dlc::beside(path, Some(id))
+        }
+        // A DLC folder on its own: the others with it, no game needed.
+        Some(_) if !net && info.additional_content && kind == Kind::Folder => {
+            crate::dlc::beside(path, None)
         }
         _ => Vec::new(),
     };

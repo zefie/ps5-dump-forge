@@ -276,6 +276,7 @@ const en = {
     /** Core's stage ids; one bar spans them all, the label says which pass is running. */
     stages: {
       scan: "Reading the source",
+      sums: "Checking the dump's checksums",
       preflight: "Checking",
       check: "Checking",
       plan: "Planning",
@@ -290,6 +291,7 @@ const en = {
     /** The job row's step list: one label per stage id; equal neighbours are one step. */
     steps: {
       scan: "Reading",
+      sums: "Checksums",
       preflight: "Checking",
       check: "Checking",
       plan: "Planning",
@@ -348,6 +350,8 @@ const en = {
     stepLeft: (d: string) => `${d} left in this step`,
     inStep: (time: string) => `${time} in this step`,
     outputPath: "Output path",
+    sumsMatch: (v: string) => `Checksums match: ${v}`,
+    sumsSkipped: (v: string) => `Checksums not checked: ${v}`,
     sourceDeleted: (v: string) => `Source deleted: ${v}`,
     sourceKept: (v: string) => `Source kept: ${v}`,
     sourcePartlyDeleted: (v: string) => `Source partly deleted: ${v}`,
@@ -718,6 +722,8 @@ const en = {
     compression: "Compression",
     fullVerify: "Full verification",
     fullVerifyHint: "Re-reads every byte to check the output. Takes longer.",
+    verifySums: "Check the dump's checksums",
+    verifySumsHint: "Checks a dumped folder against the .sha256 file ps5-app-dumper saved next to it before building. Stops if a file is damaged or missing. Takes longer.",
     deleteSource: "Delete the source",
     deleteSourceHint: "No undo. The source is deleted only after a successful conversion.",
     deleteSourceNas: "A game on a NAS can't be deleted from here.",
@@ -1427,6 +1433,7 @@ const en = {
     fullVerify: "Full verification: every byte is read back.",
     deleted: "The source is deleted after a successful build. No undo.",
     deletedUpdate: "The update is deleted too, with the game.",
+    sumsChecked: "The dump is checked against its .sha256 file first.",
     deletedDlc: "Each DLC folder is deleted too once its package is built.",
     deletedPs4Pkg: "The PS4 .pkg's licence, PlayGo data and icons may not be in the output: deleting the source loses them.",
     // backport.tsx
@@ -1476,6 +1483,7 @@ const en = {
     ps4WholeBlocked: "Can’t build: this is marked as a PS4 update. If it is the whole game with its update installed, turn on the switch above; otherwise open it in Edit to extract its files.",
     // ps4Update.tsx
     dlcBesideTitle: "DLC beside the game",
+    dlcOthersTitle: "Other DLC in the same folder",
     dlcBesideSwitch: "Build the DLC packages too",
     dlcBesideHint: "Each DLC becomes an FPKG of its own in the output folder: install it after the game. A package already there is kept.",
     dlcBesideSummary: (names: string) => `Also builds the DLC packages: ${names}`,

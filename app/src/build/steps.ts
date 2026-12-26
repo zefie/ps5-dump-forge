@@ -61,6 +61,8 @@ export interface BuildStep<S> {
   id: string;
   /** Read at render time (the current language). */
   title: () => string;
+  /** Another title for this source. */
+  titleFor?(ctx: DeriveCtx): string | null;
   initial: S;
   /** Shown and folded at all (an unavailable step adds nothing to the request). */
   available(ctx: DeriveCtx): boolean;

@@ -470,10 +470,11 @@ pub(crate) fn folder_beside(game: &Path, id: &str) -> PathBuf {
     game.with_file_name(format!("{id}-ac"))
 }
 
-/// The folders beside `game` named as DLC of `title_id`, by content id.
-pub(crate) fn beside(game: &Path, title_id: &str) -> Vec<DlcFolder> {
-    let entries = (std::path::absolute(game).ok())
-        .and_then(|g| std::fs::read_dir(g.parent()?).ok())
+/// The folders beside `game` named as DLC of `title_id`, by content id; without one (`game` is a DLC folder
+/// itself) every other DLC folder there, whichever game's.
+pub(crate) fn beside(game: &Path, title_id: Option<&str>) -> Vec<DlcFolder> {
+    let game = &std::path::absolute(game).unwrap_or_else(|_| game.to_path_buf());
+    let entries = (game.parent().and_then(|p| std::fs::read_dir(p).ok()))
         .into_iter()
         .flatten()
         .flatten();
@@ -483,7 +484,11 @@ pub(crate) fn beside(game: &Path, title_id: &str) -> Vec<DlcFolder> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let id = content_id_of(&name).filter(|_| name.ends_with("-ac"))?;
-            (id[7..16] == *title_id).then(|| {
+            let wanted = match title_id {
+                Some(t) => id[7..16] == *t,
+                None => Some(e.file_name().as_os_str()) != game.file_name(),
+            };
+            wanted.then(|| {
                 let (name, problem) = match folder_facts(&e.path(), &id) {
                     Ok(name) => (name, None),
                     Err(e) => (None, Some(format!("{e:#}"))),
@@ -503,6 +508,10 @@ pub(crate) fn beside(game: &Path, title_id: &str) -> Vec<DlcFolder> {
 
 /// The title of the DLC `id` in the folder `path`, or why it can't be packaged as that DLC.
 fn folder_facts(path: &Path, id: &str) -> anyhow::Result<Option<String>> {
+    // A PS4 add-on is known by its `param.sfo`.
+    if !id[7..].starts_with("PPSA") {
+        return crate::ps4::addon_facts(path, id);
+    }
     let info = crate::inspect::game_info(path, None)?;
     let Some(json) = info.param_json else {
         bail!("no readable {PARAM_JSON}");

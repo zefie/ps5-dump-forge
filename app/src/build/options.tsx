@@ -3,7 +3,7 @@
 import { useId } from "react";
 
 import { buildable } from "../api";
-import { isNas } from "../common";
+import { isNas, isNetwork } from "../common";
 import { msg, useMessages } from "../i18n";
 import { Advanced } from "../prefs";
 import { builds as buildsDlc } from "./dlcBeside";
@@ -13,6 +13,8 @@ import { defineStep, type DeriveCtx } from "./steps";
 export interface OptionsState {
   fullVerify: boolean;
   deleteSource: boolean;
+  /** Dumped folders checked against the dumper's `.sha256` list first. */
+  verifySums: boolean;
   /** Off by default: the only switch that goes online. */
   restoreMetadata: boolean;
   /** On by default, in memory: an FPKG of a game with DLC listed in dlc_emu.ini leaves the emulator out. */
@@ -21,6 +23,11 @@ export interface OptionsState {
 
 /** A NAS's game can't be deleted from here; a patch can't be converted at all; a stripped DLC's data lives only in the source. */
 const deletes = (c: DeriveCtx, s: OptionsState) => s.deleteSource && !!c.source && !isNas(c.source) && !c.ins?.patch && !strips(c, s);
+
+/** A dumper's checksum list goes with a folder on this device: the source, a merged update or a DLC folder. */
+const summable = (c: DeriveCtx) =>
+  !!c.source && !!c.ins && !c.ins.patch && !isNetwork(c.source) && (c.ins.kind === "folder" || c.merging || buildsDlc(c));
+const sums = (c: DeriveCtx, s: OptionsState) => s.verifySums && summable(c);
 
 /** Sony's metadata goes into the output of any source but a patch (which isn't converted). */
 const restorable = (c: DeriveCtx) => !!c.ins && !c.ins.patch && !c.ins.ps4_kind;
@@ -56,13 +63,14 @@ function RecToggle(props: { label: string; checked: boolean; onChange: (on: bool
 export const optionsStep = defineStep<OptionsState>({
   id: "options",
   title: () => msg().build.options,
-  initial: { fullVerify: false, deleteSource: false, restoreMetadata: false, stripDlcEmu: true },
+  initial: { fullVerify: false, deleteSource: false, verifySums: false, restoreMetadata: false, stripDlcEmu: true },
   available: (c) => c.ins !== null,
   onSource: (_c, s) => ({ ...s, stripDlcEmu: true }),
   fromRequest: (r, _s, c) => ({
     fullVerify: r.full_verify,
     // Never restored: it would stay on for the next game too.
     deleteSource: false,
+    verifySums: !!r.verify_sums,
     restoreMetadata: !!r.restore_metadata,
     // Off only where the switch was there to be turned off.
     stripDlcEmu: !!r.strip_dlc_emu || !strippable({ ...c, format: r.format }),
@@ -78,6 +86,7 @@ export const optionsStep = defineStep<OptionsState>({
           <RecToggle label={mm.label} checked={state.restoreMetadata} onChange={(on) => set({ restoreMetadata: on })} tip={mm.buildHint} />
         )}
         {strippable(ctx) && <Toggle label={bm.stripDlcEmu} checked={state.stripDlcEmu} onChange={(on) => set({ stripDlcEmu: on })} tip={bm.stripDlcEmuHint} />}
+        {summable(ctx) && <Toggle label={t.verifySums} checked={state.verifySums} onChange={(on) => set({ verifySums: on })} tip={t.verifySumsHint} />}
         {!ctx.ins?.patch && (
           <Toggle
             className="delete-source"
@@ -97,6 +106,7 @@ export const optionsStep = defineStep<OptionsState>({
   request: (c, s, req) => ({
     ...req,
     full_verify: s.fullVerify,
+    ...(sums(c, s) && { verify_sums: true }),
     ...(deletes(c, s) && { delete_source: true }),
     ...(restores(c, s) && { restore_metadata: true }),
     ...(strips(c, s) && { strip_dlc_emu: true }),
@@ -118,6 +128,7 @@ export const optionsStep = defineStep<OptionsState>({
           },
         ]
       : []),
+    ...(sums(c, s) ? [{ text: msg().build.sumsChecked, tone: "muted" as const }] : []),
     ...(restores(c, s) ? [{ text: msg().metadata.buildSummary, tone: "muted" as const }] : []),
     ...(deletes(c, s) ? [{ text: msg().build.deleted, tone: "warn" as const }] : []),
     ...(deletes(c, s) && c.merging ? [{ text: msg().build.deletedUpdate, tone: "warn" as const }] : []),

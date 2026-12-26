@@ -24,7 +24,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
                          [--patch-base <base.pkg> [--patch-rebuild]] [--strip-dlc-emu]
-                         [--merge-update] [--whole-game]
+                         [--merge-update] [--whole-game] [--verify-sums]
                          [--entitlement-key <32 hex>]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
        ps5-dump-forge convert <source> --to folder|exfat|ffpkg|ffpfs|ffpfsc --zstd-pack
@@ -69,6 +69,10 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             once the output is verified and in place, delete the source (every part of a
             multi-part archive) as the app's Delete does; if it can't, the source stays and
             the job still succeeds (a source kept: <reason> check line)
+  --verify-sums
+            first check a dumped folder (and the game or update merged with it) against
+            ps5-app-dumper's checksum list, <folder>.sha256 beside it; a file that differs or
+            is missing fails the job. Without a list: a checksums not checked: <reason> check line
   --patch-base <base.pkg>
             with a patch .pkg (LIH) as the source: the package it was made from; the
             whole updated game is converted (every base block is checked against its SHA3).
@@ -235,6 +239,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let (mut threads, mut inner, mut remove_backport) = (None, None, false);
     let mut full_verify = false;
     let mut delete_source = false;
+    let mut verify_sums = false;
     let mut restore_metadata = false;
     let mut kraken_level = None;
     let mut ffpfsc_level = None;
@@ -260,6 +265,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--remove-backport" => remove_backport = true,
             "--full-verify" => full_verify = true,
             "--delete-source" => delete_source = true,
+            "--verify-sums" => verify_sums = true,
             "--restore-metadata" => restore_metadata = true,
             "--strip-dlc-emu" => strip_dlc_emu = true,
             "--entitlement-key" => entitlement_key = Some(text(value("--entitlement-key")?)?),
@@ -441,6 +447,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     strip_dlc_emu,
                     entitlement_key,
                     dlc_beside: false,
+                    verify_sums,
                 },
                 password_stdin,
                 merge_update,
@@ -620,6 +627,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         strip_dlc_emu: false,
         entitlement_key: None,
         dlc_beside: false,
+        verify_sums: false,
     }
 }
 
