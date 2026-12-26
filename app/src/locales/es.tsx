@@ -726,6 +726,8 @@ const es: Messages = {
     compression: "Compresión",
     fullVerify: "Verificación completa",
     fullVerifyHint: "Vuelve a leer cada byte para comprobar la salida. Tarda más.",
+    dlcFriendly: "Nombres legibles para los paquetes de DLC",
+    dlcFriendlyHint: "Activado: [nombre]-[ID del título], como los juegos por defecto. Desactivado: el nombre en clave (Content ID).",
     verifySums: "Comprobar las sumas del volcado",
     verifySumsHint: "Antes de crear, comprueba una carpeta volcada con el archivo .sha256 que ps5-app-dumper guardó a su lado. Se detiene si un archivo está dañado o falta. Tarda más.",
     deleteSource: "Eliminar el origen",

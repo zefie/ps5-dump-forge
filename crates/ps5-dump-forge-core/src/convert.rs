@@ -718,6 +718,12 @@ fn mode_refusal(req: &ConvertRequest) -> Option<&'static str> {
              leave-out option",
         );
     }
+    if !crate::dlc::names_ok(req) {
+        return Some(
+            "dlc_names: one different file name for each of dlc, of at most 63 bytes, with nothing a \
+             file name can't hold",
+        );
+    }
     if !req.leave_out.is_empty() && (job || recovery.is_some()) {
         return Some(
             "files are left out of a conversion's or a pack's output only: not an edit, an \

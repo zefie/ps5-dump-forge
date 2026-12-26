@@ -462,6 +462,9 @@ pub struct DlcFolder {
     pub path: PathBuf,
     /// Why no package can be built from it.
     pub problem: Option<String>,
+    /// A package name for people, without `.pkg`: `[title]-[title id]`, then the label where the game or
+    /// another DLC here has the same one ([`ConvertRequest::dlc_names`]).
+    pub file_name: String,
 }
 
 /// The folder of the DLC `id` beside `game`.
@@ -494,6 +497,7 @@ pub(crate) fn beside(game: &Path, title_id: Option<&str>) -> Vec<DlcFolder> {
                     Err(e) => (None, Some(format!("{e:#}"))),
                 };
                 DlcFolder {
+                    file_name: String::new(),
                     content_id: id,
                     name,
                     path: e.path(),
@@ -503,7 +507,44 @@ pub(crate) fn beside(game: &Path, title_id: Option<&str>) -> Vec<DlcFolder> {
         })
         .collect();
     found.sort_by(|a, b| a.content_id.cmp(&b.content_id));
+    if !found.is_empty() {
+        name_files(game, &mut found);
+    }
     found
+}
+
+/// Sets each [`DlcFolder::file_name`].
+fn name_files(game: &Path, found: &mut [DlcFolder]) {
+    use crate::inspect::friendly_stem;
+    let max = crate::preflight::stem_limit(crate::Format::Pkg);
+    let plain: Vec<Option<String>> = found.iter().map(|d| friendly_stem(&d.path, max)).collect();
+    // Case folded: two names some disks take as one.
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for stem in plain.iter().flatten().chain(&friendly_stem(game, max)) {
+        *seen.entry(stem.to_lowercase()).or_default() += 1;
+    }
+    for (dlc, plain) in found.iter_mut().zip(plain) {
+        let label = &dlc.content_id[dlc.content_id.len() - 16..];
+        dlc.file_name = match plain {
+            Some(stem) if seen[&stem.to_lowercase()] == 1 => stem,
+            Some(_) => match friendly_stem(&dlc.path, max - 1 - label.len()) {
+                Some(stem) => format!("{stem}-{label}"),
+                None => dlc.content_id.clone(),
+            },
+            None => dlc.content_id.clone(),
+        };
+    }
+}
+
+/// Whether [`ConvertRequest::dlc_names`] can name the packages.
+pub(crate) fn names_ok(req: &ConvertRequest) -> bool {
+    let max = crate::preflight::stem_limit(crate::Format::Pkg);
+    let mut seen = std::collections::BTreeSet::new();
+    req.dlc_names.is_empty()
+        || req.dlc_names.len() == req.dlc.len()
+            && (req.dlc_names.iter()).all(|n| {
+                n.len() <= max && crate::inspect::is_file_stem(n) && seen.insert(n.to_lowercase())
+            })
 }
 
 /// The title of the DLC `id` in the folder `path`, or why it can't be packaged as that DLC.
@@ -526,12 +567,15 @@ fn folder_facts(path: &Path, id: &str) -> anyhow::Result<Option<String>> {
     Ok(crate::inspect::title_name(&json))
 }
 
-/// Where each of `req.dlc`'s packages goes: (content id, `<output>/<content id>.pkg`).
+/// Where each of `req.dlc`'s packages goes: (content id, `<output>/<content id or its name>.pkg`).
 pub(crate) fn outputs(req: &ConvertRequest) -> Vec<(String, PathBuf)> {
-    (req.dlc.iter())
-        .map(|id| {
+    // Asked before the request is checked: names it refuses are never joined.
+    let named = names_ok(req);
+    (req.dlc.iter().enumerate())
+        .map(|(i, id)| {
             let id = content_id_of(id).unwrap_or_else(|| id.clone());
-            let name = format!("{id}.pkg");
+            let name = req.dlc_names.get(i).filter(|_| named).unwrap_or(&id);
+            let name = format!("{name}.pkg");
             let at = match crate::remote::FlinkPath::parse(&req.output) {
                 Ok(dir) if crate::remote::is_remote(&req.output) => dir.join(&name).url(),
                 _ => req.output.join(&name),
@@ -556,6 +600,20 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     for (i, (id, output)) in outputs(req).into_iter().enumerate() {
         ctx.check()?;
         if crate::net::exists(&output) {
+            // Two DLC can share a title: the package there may be another one's.
+            if let Some(other) = (!crate::net::is_network(&output))
+                .then(|| crate::inspect::package_id(&output))
+                .flatten()
+                .filter(|other| *other != id)
+            {
+                let why = format!(
+                    "{id}: {} is the package of {other}: move it, or build with code names",
+                    output.display()
+                );
+                ctx.log(format!("dlc: {why}"));
+                failed.push(why);
+                continue;
+            }
             ctx.log(format!(
                 "dlc: {} already exists: kept, not built again",
                 output.display()
@@ -567,6 +625,7 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
             output,
             dlc: Vec::new(),
             dlc_beside: false,
+            dlc_names: Vec::new(),
             ..req.clone()
         };
         ctx.log(format!("dlc: package {} of {n}: {id}", i + 1));
@@ -739,7 +798,7 @@ impl SourceTree for Package {
 }
 
 /// `name` as a content id (`XX0000-XXXX00000_00-` + a 16-character label), `-ac` allowed.
-fn content_id_of(name: &str) -> Option<String> {
+pub(crate) fn content_id_of(name: &str) -> Option<String> {
     let id = name.strip_suffix("-ac").unwrap_or(name);
     let b = id.as_bytes();
     let upper_digit = |c: &u8| c.is_ascii_uppercase() || c.is_ascii_digit();

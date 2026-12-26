@@ -82,6 +82,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         strip_dlc_emu: false,
         entitlement_key: None,
         dlc_beside: false,
+        dlc_names: Vec::new(),
         verify_sums: false,
     }
 }
@@ -2182,6 +2183,58 @@ fn dlc_folders_beside_a_game_are_packaged() {
         run_hooked(req, "none", |_, _| {})
     };
     let at = |id: &str| root.join(format!("{id}-ac"));
+    // Friendly names: DLC of one title are told apart by their labels; an unsafe name is refused.
+    let (sixth, seventh) = (id("DLC0000000000006"), id("DLC0000000000007"));
+    add(&sixth, &sixth);
+    add(&seventh, &seventh);
+    let found = ps5_dump_forge_core::inspect(&src).unwrap().dlc_beside;
+    let name = |id: &str| {
+        found
+            .iter()
+            .find(|d| d.content_id == id)
+            .unwrap()
+            .file_name
+            .clone()
+    };
+    assert_eq!(name(&sixth), "[Pack]-[PPSA01234]-DLC0000000000006");
+    let alone = ps5_dump_forge_core::inspect(&at(&sixth))
+        .unwrap()
+        .dlc_beside;
+    let far = alone.iter().find(|d| d.content_id == other).unwrap();
+    assert_eq!(far.file_name, "[Pack]-[PPSA09999]");
+    let named = |dlc: &[&String], names: &[&str]| {
+        let req = ConvertRequest {
+            dlc: dlc.iter().map(|s| s.to_string()).collect(),
+            dlc_beside: true,
+            dlc_names: names.iter().map(|s| s.to_string()).collect(),
+            ..request(&src, Format::Pkg, &out)
+        };
+        run_hooked(req, "none", |_, _| {})
+    };
+    named(&[&sixth], &["[Pack]"]).unwrap();
+    assert!(out.join("[Pack].pkg").is_file() && !out.join(format!("{sixth}.pkg")).exists());
+    assert_eq!(named(&[&sixth], &["[Pack]"]).unwrap().files, 0);
+    let err = named(&[&seventh], &["[Pack]"]).unwrap_err();
+    assert!(err.contains(&format!("is the package of {sixth}")), "{err}");
+    for bad in [&["../up"][..], &["a/b"], &["a", "b"], &[""]] {
+        assert!(named(&[&seventh], bad).unwrap_err().contains("dlc_names"));
+    }
+    assert!(
+        named(&[&sixth, &seventh], &["A", "a"])
+            .unwrap_err()
+            .contains("dlc_names")
+    );
+    // The code name of a DLC picked by itself.
+    let code = |naming| {
+        ps5_dump_forge_core::generated_output(&at(&seventh), Format::Pkg, &out, &[], None, naming)
+            .unwrap()
+    };
+    assert_eq!(
+        code(Some("{content_id}")),
+        out.join(format!("{seventh}.pkg"))
+    );
+    assert_eq!(code(None), out.join("[Pack]-[PPSA01234].pkg"));
+
     // A DLC folder that doesn't match its list fails alone and stays.
     let fifth = id("DLC0000000000005");
     add(&fifth, &fifth);

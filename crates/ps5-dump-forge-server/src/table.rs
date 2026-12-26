@@ -214,6 +214,7 @@ mod tests {
             strip_dlc_emu: false,
             entitlement_key: None,
             dlc_beside: false,
+            dlc_names: Vec::new(),
             verify_sums: false,
         }
     }

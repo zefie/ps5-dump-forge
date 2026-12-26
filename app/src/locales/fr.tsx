@@ -712,6 +712,8 @@ const fr: Messages = {
     compression: "Compression",
     fullVerify: "Vérification complète",
     fullVerifyHint: "Relit chaque octet pour contrôler la sortie. Plus long.",
+    dlcFriendly: "Noms lisibles pour les paquets DLC",
+    dlcFriendlyHint: "Activé : [nom]-[ID du titre], comme les jeux par défaut. Désactivé : le nom de code (Content ID).",
     verifySums: "Vérifier les sommes de contrôle du dump",
     verifySumsHint: "Avant la création, compare un dossier dumpé au fichier .sha256 que ps5-app-dumper a enregistré à côté. S’arrête si un fichier est abîmé ou manquant. Plus long.",
     deleteSource: "Supprimer la source",

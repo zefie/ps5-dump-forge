@@ -668,6 +668,8 @@ const zh: Messages = {
     compression: "压缩",
     fullVerify: "完整校验",
     fullVerifyHint: "重新读取每个字节来核对输出。耗时更长。",
+    dlcFriendly: "DLC 包使用易读名称",
+    dlcFriendlyHint: "开：[名称]-[游戏 ID]，与游戏的默认命名相同。关：代码名（Content ID）。",
     verifySums: "核对转储的校验和",
     verifySumsHint: "构建前，用 ps5-app-dumper 保存在旁边的 .sha256 文件核对转储文件夹。有文件损坏或缺失时会停止。耗时更长。",
     deleteSource: "删除源",

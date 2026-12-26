@@ -19,7 +19,7 @@ export const dlcBesideStep = defineStep<object>({
   available: (c) => c.format === "pkg" && !c.ins?.patch && !!c.ins?.dlc_beside?.length,
   Body: function Body({ ctx }) {
     const t = useMessages().build;
-    const { buildDlc } = usePrefs();
+    const { buildDlc, dlcFriendlyNames } = usePrefs();
     const none = packable(ctx).length === 0;
     return (
       <>
@@ -29,7 +29,7 @@ export const dlcBesideStep = defineStep<object>({
           {ctx.ins!.dlc_beside!.map((d) => (
             <li key={d.content_id} className={d.problem ? "warn" : "muted"}>
               {d.name && `${d.name} · `}
-              <code className="mono">{d.content_id}</code>
+              <code className="mono">{dlcFriendlyNames && !d.problem ? d.file_name : d.content_id}</code>
               {d.problem && `: ${d.problem}`}
             </li>
           ))}
@@ -48,6 +48,7 @@ export const dlcBesideStep = defineStep<object>({
             output: c.out.dir,
             dlc: packable(c).map((d) => d.content_id),
             dlc_beside: true,
+            ...(getPrefs().dlcFriendlyNames && { dlc_names: packable(c).map((d) => d.file_name) }),
             compression_threads: null,
             inner: null,
             remove_backport: false,

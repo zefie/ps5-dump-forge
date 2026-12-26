@@ -108,6 +108,8 @@ export interface ConvertRequest {
   verify_sums?: boolean;
   /** With `dlc`: folders beside `source` (`Inspection.dlc_beside`), not its dlc_emu.ini's. */
   dlc_beside?: boolean;
+  /** With `dlc`: each package's file name without `.pkg`, in order (`dlc_beside[].file_name`); missing: the content ids. */
+  dlc_names?: string[];
   /** Set: a metadata recovery edit of `source` (`url` null: param.json's versionFileUri). */
   recover_metadata?: {
     url: string | null;
@@ -393,7 +395,7 @@ export interface Inspection {
   /** A newer update of this game dumped as a folder beside it, which can be merged into it. */
   update_beside?: string | null;
   /** This PS5 game's DLC dumped as folders beside it; `problem`: why one can't be packaged. */
-  dlc_beside?: { content_id: string; name: string | null; path: string; problem: string | null }[];
+  dlc_beside?: { content_id: string; name: string | null; path: string; problem: string | null; file_name: string }[];
 }
 
 /** One job in `GET /api/jobs` (http build). */

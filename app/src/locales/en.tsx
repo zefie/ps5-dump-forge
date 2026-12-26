@@ -722,6 +722,8 @@ const en = {
     compression: "Compression",
     fullVerify: "Full verification",
     fullVerifyHint: "Re-reads every byte to check the output. Takes longer.",
+    dlcFriendly: "Friendly names for DLC packages",
+    dlcFriendlyHint: "On: [name]-[title ID], as games are named by default. Off: the code name (content ID).",
     verifySums: "Check the dump's checksums",
     verifySumsHint: "Checks a dumped folder against the .sha256 file ps5-app-dumper saved next to it before building. Stops if a file is damaged or missing. Takes longer.",
     deleteSource: "Delete the source",

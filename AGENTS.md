@@ -580,6 +580,11 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
      already finished (`jobs://restore`: a reload, another viewer's job); not a peer's mirrored job; the
      notified job ids are kept in memory, so each is heard once (ponytail: by id only, so a payload restart
      reusing a notified id isn't heard).
+- DLC package names (by user request): by content id (the code name) unless Build's **Friendly names for DLC packages** is on
+  (`prefs.dlcFriendlyNames`, kept, off by default; shown for a DLC source or when DLC folders beside it are built). It rules both the DLC picked as
+  the source (`useOutput`'s `setDlc`: `generated_output` with the template `{content_id}`, which Settings doesn't offer, or the default one,
+  never the user's) and those beside it (`ConvertRequest.dlc_names` from `DlcFolder.file_name`: `[title]-[title id]`, with `-<label>` where the
+  game or another DLC there has the same one). A package already there under that name but of another content id fails that DLC, never "kept".
 - Dump checksums (by user request; opt-in; `ConvertRequest.verify_sums`, CLI `--verify-sums`, Build's **Check the dump's checksums**): core `sums.rs`
   reads ps5-app-dumper's `<folder>.sha256` beside each local folder a conversion reads (source, `patch_base`, each `dlc_beside` folder) and hashes
   every listed file (4 threads, stage `sums`) after the source is opened and before anything is written. A different, missing, unreadable or

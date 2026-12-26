@@ -447,6 +447,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     strip_dlc_emu,
                     entitlement_key,
                     dlc_beside: false,
+                    dlc_names: Vec::new(),
                     verify_sums,
                 },
                 password_stdin,
@@ -627,6 +628,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         strip_dlc_emu: false,
         entitlement_key: None,
         dlc_beside: false,
+        dlc_names: Vec::new(),
         verify_sums: false,
     }
 }

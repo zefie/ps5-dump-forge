@@ -1036,6 +1036,8 @@ pub(crate) enum Token {
     Pack,
     Region,
     Fw,
+    /// A DLC's code name; Settings doesn't offer it.
+    ContentId,
 }
 
 /// A parsed naming template: its own text and the tokens, in order. After the values go in,
@@ -1070,6 +1072,7 @@ pub(crate) fn parse_naming(template: &str) -> Result<Template, String> {
                 "pack" => Token::Pack,
                 "region" => Token::Region,
                 "fw" => Token::Fw,
+                "content_id" => Token::ContentId,
                 other => {
                     return Err(format!(
                         "the naming template has an unknown {{{other}}}: use {{title}}, \
@@ -1101,7 +1104,7 @@ pub(crate) fn parse_naming(template: &str) -> Result<Template, String> {
     flush(&mut text, &mut pieces);
     if !pieces
         .iter()
-        .any(|p| matches!(p, Err(Token::Title | Token::TitleId)))
+        .any(|p| matches!(p, Err(Token::Title | Token::TitleId | Token::ContentId)))
     {
         return Err("the naming template needs {title} or {title_id}".to_string());
     }
@@ -1119,6 +1122,7 @@ struct NameParts {
     region: String,
     /// The firmware the game requires, `7.00` (param.json `requiredSystemSoftwareVersion`).
     fw: String,
+    content_id: String,
 }
 
 impl NameParts {
@@ -1167,6 +1171,9 @@ impl NameParts {
                 .and_then(Value::as_str)
                 .and_then(bcd)
                 .unwrap_or_default(),
+            content_id: (info.content_id.as_deref())
+                .and_then(crate::dlc::content_id_of)
+                .unwrap_or_default(),
         }
     }
 
@@ -1199,6 +1206,7 @@ impl NameParts {
         self.template.0.iter().any(|p| match p {
             Err(Token::Title) => !self.title.is_empty(),
             Err(Token::TitleId) => !self.title_id.is_empty(),
+            Err(Token::ContentId) => !self.content_id.is_empty(),
             _ => false,
         })
     }
@@ -1210,6 +1218,7 @@ impl NameParts {
         self.template.0.iter().any(|p| match p {
             Err(Token::Title) => self.title.chars().next().is_some_and(|c| name.contains(c)),
             Err(Token::TitleId) => !self.title_id.is_empty() && name.contains(&self.title_id),
+            Err(Token::ContentId) => !self.content_id.is_empty() && name.contains(&self.content_id),
             _ => false,
         })
     }
@@ -1225,6 +1234,7 @@ impl NameParts {
                 Err(Token::Pack) => Err(&self.pack[..]),
                 Err(Token::Region) => Err(&self.region[..]),
                 Err(Token::Fw) => Err(&self.fw[..]),
+                Err(Token::ContentId) => Err(&self.content_id[..]),
             })
             .filter(|p| *p != Err(""))
             .collect();
@@ -1256,6 +1266,34 @@ impl NameParts {
             // under `stem`'s title count).
             .collect()
     }
+}
+
+/// `source`'s name by the default template, within `max` bytes; `None` when it names nothing.
+pub(crate) fn friendly_stem(source: &Path, max: usize) -> Option<String> {
+    let info = game_info(source, None).ok()?;
+    let parts = NameParts::of(&info, None, parse_naming(crate::DEFAULT_NAMING).ok()?);
+    let stem = parts.stem(max);
+    (parts.identified() && parts.kept_in(&stem)).then_some(stem)
+}
+
+/// Whether `stem` can name a file as it is.
+pub(crate) fn is_file_stem(stem: &str) -> bool {
+    !stem.is_empty()
+        && !stem.starts_with('.')
+        && !stem.ends_with(['.', ' '])
+        && stem
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -_.,'()&+![]".contains(c))
+        && !is_reserved_on_windows(stem)
+}
+
+/// The content id of the package file `path`.
+pub(crate) fn package_id(path: &Path) -> Option<String> {
+    if crate::ps4::is_ps4_pkg(path) {
+        let peek = ps5_dump_forge_fpkg::peek(path, preflight::MAX_PARAM_JSON).ok()?;
+        return Some(peek.content_id);
+    }
+    pkg_header(path).ok()?.1
 }
 
 /// Where an output goes: `dir`, or, when it is empty, the source's folder made absolute (never

@@ -687,6 +687,8 @@ const ja: Messages = {
     compression: "圧縮",
     fullVerify: "完全検証",
     fullVerifyHint: "出力の全バイトを読み直して検証します。時間がかかります。",
+    dlcFriendly: "DLC パッケージに分かりやすい名前を付ける",
+    dlcFriendlyHint: "オン：[名前]-[タイトル ID]（ゲームの既定と同じ）。オフ：コード名（コンテンツ ID）。",
     verifySums: "ダンプのチェックサムを確認",
     verifySumsHint: "ビルド前に、ps5-app-dumper が隣に保存した .sha256 ファイルとダンプのフォルダーを照合します。ファイルが破損または不足していると中止します。時間がかかります。",
     deleteSource: "ソースを削除",

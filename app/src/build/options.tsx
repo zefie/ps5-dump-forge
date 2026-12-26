@@ -5,7 +5,7 @@ import { useId } from "react";
 import { buildable } from "../api";
 import { isNas, isNetwork } from "../common";
 import { msg, useMessages } from "../i18n";
-import { Advanced } from "../prefs";
+import { Advanced, setPrefs, usePrefs } from "../prefs";
 import { builds as buildsDlc } from "./dlcBeside";
 import { Toggle } from "./fields";
 import { defineStep, type DeriveCtx } from "./steps";
@@ -80,12 +80,16 @@ export const optionsStep = defineStep<OptionsState>({
     const bm = useMessages().build;
     const mm = useMessages().metadata;
     const nas = isNas(ctx.source);
+    const { dlcFriendlyNames } = usePrefs();
     return (
       <>
         {restorable(ctx) && (
           <RecToggle label={mm.label} checked={state.restoreMetadata} onChange={(on) => set({ restoreMetadata: on })} tip={mm.buildHint} />
         )}
         {strippable(ctx) && <Toggle label={bm.stripDlcEmu} checked={state.stripDlcEmu} onChange={(on) => set({ stripDlcEmu: on })} tip={bm.stripDlcEmuHint} />}
+        {(ctx.ins?.additional_content || buildsDlc(ctx)) && (
+          <Toggle label={t.dlcFriendly} checked={dlcFriendlyNames} onChange={(on) => setPrefs({ dlcFriendlyNames: on })} tip={t.dlcFriendlyHint} />
+        )}
         {summable(ctx) && <Toggle label={t.verifySums} checked={state.verifySums} onChange={(on) => set({ verifySums: on })} tip={t.verifySumsHint} />}
         {!ctx.ins?.patch && (
           <Toggle

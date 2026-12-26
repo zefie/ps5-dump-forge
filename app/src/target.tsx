@@ -19,7 +19,7 @@ import {
 import { useConnectState } from "./useConnectState";
 import { msg, useMessages } from "./i18n";
 import { getNaming, render, subscribeNaming, template } from "./naming";
-import { getPrefs, setPrefs } from "./prefs";
+import { getPrefs, setPrefs, usePrefs } from "./prefs";
 import type { Job } from "./jobs";
 
 const HOMEBREW = "/data/homebrew";
@@ -96,6 +96,9 @@ export function useNaming(): string {
   return useSyncExternalStore(subscribeNaming, getNaming);
 }
 
+/** A DLC's code name, a template core takes but Settings doesn't offer. */
+const CODE_NAME = "{content_id}";
+
 /** A job's output: a generated or typed name in a folder that starts as the source's; calls right after a change pass the new values. */
 export function useOutput(
   format: Format,
@@ -122,6 +125,8 @@ export function useOutput(
   live.current = { generate, typed: !generate && output !== "" };
   const packRef = useRef(pack);
   packRef.current = pack;
+  // The source is additional content: named by Build's DLC names switch, not by Settings' template.
+  const dlcRef = useRef(false);
 
   // The last source and target named: named again when the naming changes.
   const lastNamed = useRef<{ src: string; fmt: Format } | null>(null);
@@ -131,6 +136,7 @@ export function useOutput(
   jobsNow.current = jobs;
   const refresh = async (src: string, fmt: Format, gen = generate, taken = running(jobsNow.current)) => {
     lastNamed.current = { src, fmt };
+    const byTemplate = dlcRef.current ? (getPrefs().dlcFriendlyNames ? null : CODE_NAME) : template(getNaming());
     const seq = ++outputSeq.current;
     setFailed(false);
     try {
@@ -149,7 +155,7 @@ export function useOutput(
         if (free === null) outDir.current = "/data";
       }
       const out = gen
-        ? await api.generatedOutput(src, fmt, outDir.current, taken, password.current, packRef.current, template(getNaming()))
+        ? await api.generatedOutput(src, fmt, outDir.current, taken, password.current, packRef.current, byTemplate)
         : await api.defaultOutput(src, fmt, outDir.current, password.current);
       if (seq !== outputSeq.current) return;
       if (out) outDir.current = dirname(out);
@@ -169,7 +175,9 @@ export function useOutput(
   };
 
   // The naming changed: a generated name is made again, only while shown (each name reads the source; PR #39).
-  const naming = useNaming();
+  const own = useNaming();
+  const { dlcFriendlyNames } = usePrefs();
+  const naming = dlcRef.current ? `dlc ${dlcFriendlyNames}` : own;
   const namingSeen = useRef(naming);
   useEffect(() => {
     if (naming === namingSeen.current || !active) return;
@@ -197,11 +205,19 @@ export function useOutput(
     /** Empty while a name is pending. */
     target,
     choiceSeq,
+    /** Whether the source just read is additional content; before `opened` or `restore`. */
+    setDlc(dlc: boolean) {
+      dlcRef.current = dlc;
+      // Named by the caller next: not a change of naming.
+      namingSeen.current = dlc ? `dlc ${getPrefs().dlcFriendlyNames}` : getNaming();
+    },
     reset(src: string, fmt: Format | null) {
       choiceSeq.current++;
       outputSeq.current++;
       password.current = null;
       lastNamed.current = null;
+      dlcRef.current = false;
+      namingSeen.current = getNaming();
       outDir.current = getPrefs().defaultOutputDir || sourceDir(src);
       setOutput("");
       setFailed(false);

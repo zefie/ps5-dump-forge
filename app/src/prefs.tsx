@@ -22,6 +22,8 @@ export type Prefs = {
   autoMergeUpdate: boolean;
   /** Build packages the DLC folders beside a game too (`Inspection.dlc_beside`). */
   buildDlc: boolean;
+  /** DLC packages named `[title]-[title id]`; off: by their content id (the code name). */
+  dlcFriendlyNames: boolean;
   /** PS5: list `/user/app` (installed games, read only) among the roots (issue #78). */
   installedGames: boolean;
   /** The output folder, set in Settings or by the last one picked: empty keeps the folder of the game opened. */
@@ -33,7 +35,7 @@ export type Prefs = {
 };
 
 const KEY = "forge.ui";
-const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, autoMergeUpdate: true, buildDlc: true, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
+const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, autoMergeUpdate: true, buildDlc: true, dlcFriendlyNames: false, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
 
 function load(): Prefs {
   try {
@@ -46,6 +48,7 @@ function load(): Prefs {
       replaceAmprEmu: v.replaceAmprEmu !== false,
       autoMergeUpdate: v.autoMergeUpdate !== false,
       buildDlc: v.buildDlc !== false,
+      dlcFriendlyNames: v.dlcFriendlyNames === true,
       installedGames: v.installedGames === true,
       defaultOutputDir: typeof v.defaultOutputDir === "string" ? v.defaultOutputDir : "",
       lastSourceDir: typeof v.lastSourceDir === "string" ? v.lastSourceDir : "",

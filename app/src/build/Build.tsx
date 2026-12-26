@@ -230,6 +230,7 @@ export function Build(props: {
       if (seq !== sourceSeq.current) return;
       setIns(opened.ins);
       setPassword(opened.password);
+      out.setDlc(!!opened.ins.additional_content);
       const r = pending.current;
       if (r) {
         pending.current = null;

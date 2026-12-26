@@ -64,7 +64,7 @@ mod win;
 pub use delete::DeleteError;
 pub use dlc::{Dlc, DlcFolder};
 
-/// Where a DLC job ([`ConvertRequest::dlc`]) writes: each `<output>/<content id>.pkg`.
+/// Where a DLC job ([`ConvertRequest::dlc`]) writes: each `<output>/<content id>.pkg`, or by [`ConvertRequest::dlc_names`].
 pub fn dlc_outputs(req: &ConvertRequest) -> Vec<PathBuf> {
     dlc::outputs(req).into_iter().map(|(_, p)| p).collect()
 }
@@ -326,6 +326,10 @@ pub struct ConvertRequest {
     /// With [`Self::dlc`]: the ids are folders beside the source ([`Inspection::dlc_beside`]), not its `dlc_emu.ini`'s.
     #[serde(default)]
     pub dlc_beside: bool,
+    /// With [`Self::dlc`]: each package's file name without `.pkg`, in the same order ([`DlcFolder::file_name`]);
+    /// empty: the content ids.
+    #[serde(default)]
+    pub dlc_names: Vec<String>,
     /// For a conversion or [`Self::dlc_beside`]: each folder read (the source, [`Self::patch_base`], each DLC
     /// folder) is first checked against its dumper's checksum list, `<folder>.sha256` beside it. A
     /// difference fails the job (that DLC); no list is a `checksums not checked:` line in [`JobReport::checks`].

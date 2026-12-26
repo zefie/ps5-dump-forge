@@ -680,6 +680,8 @@ const ko: Messages = {
     compression: "압축",
     fullVerify: "전체 검증",
     fullVerifyHint: "모든 바이트를 다시 읽어 출력을 확인합니다. 시간이 더 걸립니다.",
+    dlcFriendly: "DLC 패키지에 알아보기 쉬운 이름 사용",
+    dlcFriendlyHint: "켜기: [이름]-[타이틀 ID](게임의 기본 이름 방식). 끄기: 코드 이름(콘텐츠 ID).",
     verifySums: "덤프 체크섬 확인",
     verifySumsHint: "빌드하기 전에 ps5-app-dumper가 옆에 저장한 .sha256 파일과 덤프 폴더를 대조합니다. 파일이 손상되었거나 없으면 중단합니다. 시간이 더 걸립니다.",
     deleteSource: "소스 삭제",

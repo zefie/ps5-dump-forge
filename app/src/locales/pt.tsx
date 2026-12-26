@@ -720,6 +720,8 @@ const pt: Messages = {
     compression: "Compressão",
     fullVerify: "Verificação completa",
     fullVerifyHint: "Relê cada byte para verificar a saída. Demora mais.",
+    dlcFriendly: "Nomes legíveis para os pacotes de DLC",
+    dlcFriendlyHint: "Ligado: [nome]-[ID do título], como os jogos por padrão. Desligado: o nome de código (Content ID).",
     verifySums: "Conferir as somas de verificação do dump",
     verifySumsHint: "Antes de criar, confere uma pasta de dump com o arquivo .sha256 que o ps5-app-dumper salvou ao lado. Para se um arquivo estiver danificado ou faltando. Demora mais.",
     deleteSource: "Excluir a origem",
