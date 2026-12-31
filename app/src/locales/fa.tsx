@@ -562,7 +562,7 @@ const fa: Messages = {
     cantList: "باز کردن این پوشه ممکن نیست:",
     cancel: "لغو",
     chooseFolder: "انتخاب این پوشه",
-    netOnlyHere: `آرشیو‌ها و ${iso("FPKG")} فقط از همین دستگاه باز می‌شوند.`,
+    netOnlyHere: "آرشیو‌ها فقط از همین دستگاه باز می‌شوند.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

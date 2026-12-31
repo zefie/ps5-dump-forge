@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, anyhow, bail};
-use ps5_dump_forge_fpkg::FpkgSource;
 use ps5_dump_forge_pfs::{PfsHeader, PfsSource};
 use ps5upload_fpkg::exfat::ExFat;
 use ps5upload_fpkg::ps4_pkg::Ps4Kind;
@@ -62,9 +61,9 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
     let mut cnt_id = None;
     let mut forge_version = None;
     let mut patch = false;
-    // A NAS share or a peer: the tree only (the format facts below read a local file).
+    // A NAS share or a peer: the tree only (the format facts below read a local file), but a `.pkg`.
     let net = crate::net::is_network(path);
-    let mut tree = if net {
+    let mut tree = if net && kind != Kind::Pkg {
         open_source(path, kind, &AtomicBool::new(false))?
     } else if kind == Kind::Pkg && crate::ps4::is_ps4_pkg(path) {
         let pkg = crate::ps4::open_pkg(path)?;
@@ -77,8 +76,7 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         cnt_id = Some(info.content_id.clone());
         Box::new(JunkFiltered::new(Box::new(pkg)))
     } else if kind == Kind::Pkg {
-        let pkg =
-            FpkgSource::open(path, None).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+        let pkg = crate::package::open(path)?;
         patch = pkg.is_patch();
         (details, cnt_id) = pkg_header(path)?;
         details.extend(pkg.details());
@@ -297,8 +295,8 @@ pub(crate) fn inspect(path: &Path, password: Option<&str>) -> anyhow::Result<Ins
         (None, _) if net => crate::net::seen(path).ok().map(|s| s.0),
         (None, _) => std::fs::metadata(path).ok().map(|m| m.len()),
     };
-    let entitlement_key = (kind == Kind::Pkg && !net && ps4.is_none() && !patch)
-        .then(|| ps5_dump_forge_fpkg::entitlement_key(path))
+    let entitlement_key = (kind == Kind::Pkg && ps4.is_none() && !patch)
+        .then(|| crate::package::licence_key(path))
         .flatten()
         .map(crate::package::hex);
     // An update merges into a game's folder or image, a PS4 one into its `.pkg` too.
@@ -904,7 +902,8 @@ fn base64(bytes: &[u8]) -> String {
 
 /// The finalized-image header and the content id from the CNT header. Two bounded reads.
 fn pkg_header(path: &Path) -> anyhow::Result<(Vec<String>, Option<String>)> {
-    let mut file = PkgFile::open(path).with_context(|| format!("{}", path.display()))?;
+    let (file, len) = crate::net::open_pkg_file(path)?;
+    let mut file = PkgFile::from_reader(file, len);
     let head = file.read_at(0, fih::HEADER_LEN)?;
     // A patch package: its own header says where the patched package's container is.
     if head.starts_with(b"\x7FLIH") {
@@ -1290,7 +1289,7 @@ pub(crate) fn is_file_stem(stem: &str) -> bool {
 /// The content id of the package file `path`.
 pub(crate) fn package_id(path: &Path) -> Option<String> {
     if crate::ps4::is_ps4_pkg(path) {
-        let peek = ps5_dump_forge_fpkg::peek(path, preflight::MAX_PARAM_JSON).ok()?;
+        let peek = crate::package::peek(path).ok()?;
         return Some(peek.content_id);
     }
     pkg_header(path).ok()?.1
@@ -1415,7 +1414,7 @@ pub(crate) fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result
         }
         Kind::Pkg if crate::ps4::is_ps4_pkg(source) => {
             // peek makes the PS4 package's param.json from its param.sfo: the title, not just the id.
-            let peek = ps5_dump_forge_fpkg::peek(source, preflight::MAX_PARAM_JSON)?;
+            let peek = crate::package::peek(source)?;
             let mut info = peek
                 .param_json
                 .as_deref()

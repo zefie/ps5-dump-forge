@@ -528,7 +528,7 @@ const de: Messages = {
     cantList: "Dieser Ordner kann nicht geöffnet werden:",
     cancel: "Abbrechen",
     chooseFolder: "Diesen Ordner wählen",
-    netOnlyHere: "Archive und FPKG nur von diesem Gerät.",
+    netOnlyHere: "Archive nur von diesem Gerät.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

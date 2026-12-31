@@ -219,6 +219,34 @@ fn synced_build<T>(built: ps5upload_fpkg::Result<T>, synced: io::Result<()>) -> 
     })
 }
 
+/// The PS5 package at `path`, here or on another device; the debug passcode, as this app and
+/// ps5upload build.
+pub(crate) fn open(path: &Path) -> anyhow::Result<FpkgSource> {
+    let (file, len) = crate::net::open_pkg_file(path)?;
+    FpkgSource::from_reader(file, len, path.display().to_string(), None)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
+}
+
+/// Whether `path` is a patch package (LIH); `false` when it can't be read.
+pub(crate) fn is_patch(path: &Path) -> bool {
+    crate::net::open_pkg_file(path).is_ok_and(|(file, _)| ps5_dump_forge_fpkg::is_patch(file))
+}
+
+pub(crate) fn peek(path: &Path) -> anyhow::Result<ps5_dump_forge_fpkg::Peek> {
+    let (file, len) = crate::net::open_pkg_file(path)?;
+    Ok(ps5_dump_forge_fpkg::peek(
+        file,
+        len,
+        crate::preflight::MAX_PARAM_JSON,
+    )?)
+}
+
+/// The key in the licence of the additional-content package `path`.
+pub(crate) fn licence_key(path: &Path) -> Option<[u8; 16]> {
+    let (file, len) = crate::net::open_pkg_file(path).ok()?;
+    ps5_dump_forge_fpkg::entitlement_key(file, len)
+}
+
 /// The 16 bytes of 32 hex digits.
 pub(crate) fn entitlement_key(hex: &str) -> Option<[u8; 16]> {
     // from_str_radix alone takes a `+` sign.

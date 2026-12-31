@@ -530,7 +530,7 @@ const en = {
     cantList: "Can't open this folder:",
     cancel: "Cancel",
     chooseFolder: "Choose this folder",
-    netOnlyHere: "Archives and FPKG open from this device only.",
+    netOnlyHere: "Archives open from this device only.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

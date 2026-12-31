@@ -364,11 +364,10 @@ async function refused(what, re, fn) {
   ok(re.test(r.error), `${what}: "${r.error}" doesn't match ${re}`);
 }
 
-test('refusals: peer edits, deletes, a .pkg source, taken names, escapes', async () => {
+test('refusals: peer edits, deletes, taken names, escapes', async () => {
   const img = fB(bPath('game.ffpkg'));
   await refused('edit a peer image', /peer|another device|edit/i, () => start(A, request({ source: img, format: 'ffpkg', edits: [{ op: 'delete', path: 'data/big.bin' }] })));
   await refused('delete on a peer', /./, () => call(A, 'delete_path', { path: img }));
-  await refused('.pkg source on a peer', /copy it to this device/i, () => start(A, request({ source: fB(bPath('game.pkg')), format: 'folder', output: path.join(ctx.aRun, 'out/x') })));
   await refused('transfer onto a taken name', /exists/i, () => start(A, transfer([ctx.game], fB(bPath('in')))));
   await refused('a path out of the share root', /./, () => call(A, 'list_dir', { path: `flink://${ctx.keyB}/../../..` }));
 });

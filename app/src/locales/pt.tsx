@@ -539,7 +539,7 @@ const pt: Messages = {
     cantList: "Não é possível abrir esta pasta:",
     cancel: "Cancelar",
     chooseFolder: "Escolher esta pasta",
-    netOnlyHere: "Arquivos compactados e FPKG: só deste dispositivo.",
+    netOnlyHere: "Arquivos compactados: só deste dispositivo.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

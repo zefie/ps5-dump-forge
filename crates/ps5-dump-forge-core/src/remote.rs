@@ -764,6 +764,62 @@ impl Seek for RemoteReader {
     }
 }
 
+/// A [`RemoteReader`] with a second window: a package's block digests lie far from its data, and
+/// one window would drop its read-ahead at each look at them.
+pub(crate) struct TwoWindows {
+    readers: [RemoteReader; 2],
+    last: usize,
+    pos: u64,
+}
+
+impl TwoWindows {
+    pub(crate) fn new(r: RemoteReader) -> Self {
+        // Together at most what one reader holds.
+        let r = r.window_max(WINDOW_MAX / 2);
+        let second = RemoteReader {
+            remote: r.remote.clone(),
+            path: r.path.clone(),
+            window: Vec::new(),
+            ..r
+        };
+        Self {
+            readers: [r, second],
+            last: 1,
+            pos: 0,
+        }
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.readers[0].len()
+    }
+}
+
+impl Read for TwoWindows {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let pos = self.pos;
+        // The reader that holds or continues at `pos`, else the one not used last.
+        let i = (self.readers.iter())
+            .position(|r| {
+                let end = r.window_at + r.window.len() as u64;
+                (r.window_at..end).contains(&pos) || r.next > 0 && r.next == pos
+            })
+            .unwrap_or(1 - self.last);
+        self.last = i;
+        self.readers[i].pos = pos;
+        let n = self.readers[i].read(buf)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for TwoWindows {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.readers[0].pos = self.pos;
+        self.pos = self.readers[0].seek(to)?;
+        Ok(self.pos)
+    }
+}
+
 impl RemoteReader {
     pub(crate) fn reopen(&self) -> anyhow::Result<Self> {
         Self::open(self.remote.clone(), &self.path)
@@ -1471,10 +1527,11 @@ pub(crate) fn open(
                 .map_err(|e| anyhow::anyhow!("{e}"))?
                 .0
         }
-        // ponytail: a `.pkg` or an archive isn't read (their readers take a local path).
-        Kind::Pkg | Kind::Archive(_) => bail!(
-            "{shown}: a .pkg or archive on another device can't be read yet: copy it to this \
-             device first"
+        Kind::Pkg => crate::convert::open_pkg(path)?,
+        // ponytail: an archive isn't read (its readers take a local path).
+        Kind::Archive(_) => bail!(
+            "{shown}: an archive on another device can't be read yet: copy it to this device \
+             first"
         ),
     })
 }
@@ -2286,6 +2343,31 @@ pub(crate) mod tests {
             total <= done + size + (4 << 20),
             "{total} of {size}, done {done}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_far_read_keeps_the_sequential_window() {
+        let data: Vec<u8> = (0..40u32 << 20).map(|i| (i % 253) as u8).collect();
+        let dir = crate::test_dir("remote-two-windows");
+        std::fs::write(dir.join("x.pkg"), &data).unwrap();
+        let (root, fake) = peer(&dir);
+        let mut r = TwoWindows::new(reader(&root.join("x.pkg").url()).unwrap());
+        let mut read = |at: usize, len: usize| {
+            let mut buf = vec![0u8; len];
+            r.seek(SeekFrom::Start(at as u64)).unwrap();
+            r.read_exact(&mut buf).unwrap();
+            assert!(buf == data[at..at + len], "{at}");
+        };
+        // Data up to 32 MiB; every 2 MiB a look at the digests behind it.
+        for (k, at) in (0..32 << 20).step_by(1 << 20).enumerate() {
+            read(at, 1 << 20);
+            if k % 2 == 1 {
+                read((36 << 20) + k * 1024, 1024);
+            }
+        }
+        let total = fake.read_bytes.load(Ordering::Relaxed);
+        assert!(total <= 42 << 20, "{total}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

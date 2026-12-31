@@ -384,7 +384,7 @@ fn probe_package(path: &Path) -> Result<Option<PackageEntry>, String> {
         has_cover: false,
     };
     // Not a package this reader knows: listed all the same, the console judges it.
-    let Ok(peek) = ps5_dump_forge_fpkg::peek(path, MAX_PARAM_JSON) else {
+    let Ok(peek) = crate::package::peek(path) else {
         return Ok(Some(entry));
     };
     entry.content = match (peek.ps4_kind, peek.content_type) {

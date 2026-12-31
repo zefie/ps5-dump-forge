@@ -531,7 +531,7 @@ const fr: Messages = {
     cantList: "Impossible d’ouvrir ce dossier :",
     cancel: "Annuler",
     chooseFolder: "Choisir ce dossier",
-    netOnlyHere: "Archives et FPKG : depuis cet appareil uniquement.",
+    netOnlyHere: "Archives : depuis cet appareil uniquement.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

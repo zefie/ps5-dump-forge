@@ -502,7 +502,7 @@ const ko: Messages = {
     cantList: "이 폴더를 열 수 없습니다:",
     cancel: "취소",
     chooseFolder: "이 폴더 선택",
-    netOnlyHere: "압축 파일과 FPKG는 이 기기에서만 열 수 있습니다.",
+    netOnlyHere: "압축 파일은 이 기기에서만 열 수 있습니다.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

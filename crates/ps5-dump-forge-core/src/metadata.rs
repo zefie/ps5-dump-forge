@@ -107,7 +107,7 @@ fn request_findings(req: &ConvertRequest) -> Vec<String> {
             "{}: an archive is not edited: convert it first",
             source.display()
         )),
-        Ok(crate::convert::Kind::Pkg) if ps5_dump_forge_fpkg::is_patch(source) => findings.push(
+        Ok(crate::convert::Kind::Pkg) if crate::package::is_patch(source) => findings.push(
             format!("{}: a patch package is not edited", source.display()),
         ),
         Ok(crate::convert::Kind::Pkg) if crate::ps4::is_ps4_pkg(source) => findings.push(format!(

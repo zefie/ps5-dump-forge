@@ -47,7 +47,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `ftp://`, `smb://`, `nfs://<host[:port]>`; `prefix`, `default_port` 21/445/2049, `authority`,
   `host_port`), `get_for` (a paired peer: the `Remote` Connect registers (`set`); a server: its core
   adapter), `FlinkPath` (any scheme; `within`: scheme, device, ASCII case-folded on SMB), `is_remote`,
-  `is_nas` (smb + nfs: never edited, deleted and moved from the File explorer only), `RemoteReader`/`RemoteTree` sources, outputs through
+  `is_nas` (smb + nfs: never edited, deleted and moved from the File explorer only), `RemoteReader`/`RemoteTree` sources (a `.pkg` through `TwoWindows` and `net::open_pkg_file`: its block digests lie far from its data), outputs through
   `RemoteFile`/`RemotePart`/`RemotePkgOut`/`RemoteDir`/`RemotePacks`), the server adapters, each a thin
   `Remote` over its crate (session cache per server, uploads by handle, one reconnect on a connection
   error): `ftp.rs` (`ftp://`; `set_logins`, `can_rewrite` the `REST` probe an fpkg or LZ4 packs need;
@@ -1299,7 +1299,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   **Pickers** (by user decision; `Picker.tsx`, every source and output picker but the File
   explorer's and the Transfer screen's panes): while a paired peer or saved NAS is online, one modal with a tab per
   device, this device first, then each online peer (`flink://<key_id>`) and each online saved NAS
-  (`smb://`, `ftp://`, `nfs://<host>[:port]`, `nasRoot`), for sources and outputs alike (on another device's tab archives and `.pkg` files are listed greyed out,
+  (`smb://`, `ftp://`, `nfs://<host>[:port]`, `nasRoot`), for sources and outputs alike (on another device's tab archives are listed greyed out,
   not pickable, issue #20; one short note above the list, `picker.netOnlyHere`); Edit's Add lists peers only (`peersOnly`). No system dialog on any platform (by user decision; `tauri-plugin-dialog`
   removed): the desktop's local tab lists Tauri `local_roots` (home and the volume folders, Windows A: to Z:, Linux
   also every disk filesystem in `/proc/self/mountinfo` (issue #52; ponytail: named by its folder, not its label), each

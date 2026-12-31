@@ -545,7 +545,7 @@ const es: Messages = {
     cantList: "No se puede abrir esta carpeta:",
     cancel: "Cancelar",
     chooseFolder: "Elegir esta carpeta",
-    netOnlyHere: "Archivos comprimidos y FPKG: solo desde este dispositivo.",
+    netOnlyHere: "Archivos comprimidos: solo desde este dispositivo.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

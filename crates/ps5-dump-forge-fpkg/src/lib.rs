@@ -585,12 +585,10 @@ impl FpkgSource {
     }
 }
 
-/// `path` starts with a patch package's magic (`\x7FLIH`); `false` when it can't be read.
-pub fn is_patch(path: &Path) -> bool {
-    use std::io::Read;
+/// `file` starts with a patch package's magic (`\x7FLIH`); `false` when it can't be read.
+pub fn is_patch(mut file: Box<dyn ReadSeek>) -> bool {
     let mut magic = [0u8; 4];
-    std::fs::File::open(path)
-        .and_then(|mut f| f.read_exact(&mut magic))
+    file.read_exact(&mut magic)
         .is_ok_and(|()| lih::is_lih(&magic))
 }
 
@@ -617,11 +615,9 @@ pub struct Peek {
 /// A PS4 package's `param.sfo`, the one container entry its title and version come from.
 const PARAM_SFO: u32 = 0x1000;
 
-/// [`Peek`] at the package `path`.
-pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
-    let file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    let mut pkg = Pkg::new(Box::new(file), len);
+/// [`Peek`] at the package `file` of `len` bytes.
+pub fn peek(file: Box<dyn ReadSeek>, len: u64, max_param: u64) -> Result<Peek> {
+    let mut pkg = Pkg::new(file, len);
     let patch = lih::is_lih_at(&mut pkg)?;
     // A PS4 package is a bare container, read here as the PS5 one's is: the same header and
     // entry table (`param.sfo` where a PS5 package has `param.json`), its image never opened.
@@ -661,10 +657,8 @@ pub fn peek(path: &Path, max_param: u64) -> Result<Peek> {
 /// The entitlement key of an additional-content PS5 package: `license.info` (0x0401, protected)
 /// carries it at 0x30 when its type (0x40, big-endian) is 33. `None` for anything else or on any
 /// read problem.
-pub fn entitlement_key(path: &Path) -> Option<[u8; 16]> {
-    let file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let mut pkg = Pkg::new(Box::new(file), len);
+pub fn entitlement_key(file: Box<dyn ReadSeek>, len: u64) -> Option<[u8; 16]> {
+    let mut pkg = Pkg::new(file, len);
     if lih::is_lih_at(&mut pkg).ok()? || is_ps4(&mut pkg).ok()? {
         return None;
     }

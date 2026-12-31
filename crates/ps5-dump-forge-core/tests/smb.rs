@@ -177,6 +177,14 @@ fn outputs_onto_a_share_read_back_as_the_game() {
     assert!(std::fs::read(&on_share).unwrap().starts_with(b"\x7fFIH"));
     let back = local.join("pkg-back");
     run(&jobs, &rx, request(&on_share, Format::Folder, &back)).unwrap();
+    // The package read over SMB gives the same files.
+    assert_eq!(
+        inspect(&pkg).unwrap().title_id.as_deref(),
+        Some("PPSA99999")
+    );
+    let smb_back = local.join("pkg-back-smb");
+    run(&jobs, &rx, request(&pkg, Format::Folder, &smb_back)).unwrap();
+    assert_eq!(files(&smb_back), files(&back));
     // The build rewrites param.json and adds a keystone; every other file is the source's.
     let mut got = files(&back);
     assert!(got.remove("sce_sys/keystone").is_some());

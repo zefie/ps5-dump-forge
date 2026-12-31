@@ -108,7 +108,7 @@ fn open(
         EstimateKind::Kraken | EstimateKind::Zlib => {}
     }
     let source_kind = Kind::of(source)?;
-    if source_kind == Kind::Pkg && ps5_dump_forge_fpkg::is_patch(source) {
+    if source_kind == Kind::Pkg && crate::package::is_patch(source) {
         bail!(crate::preflight::PATCH_SOURCE);
     }
     refuse_interrupted_edit(source, source_kind)?;

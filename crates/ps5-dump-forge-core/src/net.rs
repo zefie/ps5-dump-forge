@@ -5,7 +5,8 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
+use ps5upload_fpkg::ReadSeek;
 use ps5upload_fpkg::source::SourceTree;
 
 use crate::remote::is_remote;
@@ -66,6 +67,19 @@ pub(crate) fn open(
     cancel: &AtomicBool,
 ) -> anyhow::Result<Box<dyn SourceTree>> {
     crate::remote::open(path, kind, cancel)
+}
+
+/// A package file, here or on another device, and its length.
+pub(crate) fn open_pkg_file(path: &Path) -> anyhow::Result<(Box<dyn ReadSeek>, u64)> {
+    if is_network(path) {
+        let r = crate::remote::TwoWindows::new(crate::remote::reader(path)?);
+        let len = r.len();
+        return Ok((Box::new(r), len));
+    }
+    let shown = || path.display().to_string();
+    let file = std::fs::File::open(path).with_context(shown)?;
+    let len = file.metadata().with_context(shown)?.len();
+    Ok((Box::new(file), len))
 }
 
 pub(crate) fn read_small(path: &Path, rel: &str, max: u64) -> anyhow::Result<Option<Vec<u8>>> {
@@ -196,9 +210,19 @@ mod tests {
         assert!(report.checks.iter().any(|c| c.starts_with("published")));
         let local = dir.join("game.pkg");
         std::fs::write(&local, fake.file("out/game.pkg").unwrap()).unwrap();
-        let back = dir.join("back-pkg");
-        convert(&request(&local, "folder", &back)).unwrap();
-        assert_eq!(std::fs::read(back.join("data/big.bin")).unwrap(), big);
+        // Read there as it is here.
+        for (name, pkg) in [("back-pkg", &local), ("back-pkg-peer", &out)] {
+            let back = dir.join(name);
+            convert(&request(pkg, "folder", &back)).unwrap();
+            assert_eq!(std::fs::read(back.join("data/big.bin")).unwrap(), big);
+        }
+        let facts = |p| {
+            let i = crate::inspect(p).unwrap();
+            (i.title_id, i.content_id, i.details, i.files.len())
+        };
+        let (here, there) = (facts(&local), facts(&out));
+        assert_eq!((&here.0, &here.1, here.3), (&there.0, &there.1, there.3));
+        assert_eq!(here.2.len(), there.2.len());
 
         // A generated name skips one taken on the peer.
         let generated = || {
@@ -281,13 +305,13 @@ mod tests {
                 .unwrap_err(),
             "nothing is written beside a game on another device",
         );
-        // A .pkg or an archive there isn't read.
+        // A damaged .pkg is refused, an archive isn't read.
         let pkg = root.join("x.pkg").url();
         has(
             crate::convert::open_source(&pkg, Kind::of(&pkg).unwrap(), &AtomicBool::new(false))
                 .err()
                 .unwrap(),
-            "can't be read yet",
+            "not a PS5 package",
         );
         has(
             Kind::of(&root.join("x.zip").url()).unwrap_err(),

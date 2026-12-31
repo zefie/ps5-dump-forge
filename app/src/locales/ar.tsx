@@ -632,7 +632,7 @@ const ar: Messages = {
     cantList: "تعذّر فتح هذا المجلد:",
     cancel: "إلغاء",
     chooseFolder: "اختيار هذا المجلد",
-    netOnlyHere: "الأرشيفات و⁦FPKG⁩ تُفتح من هذا الجهاز فقط.",
+    netOnlyHere: "الأرشيفات تُفتح من هذا الجهاز فقط.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

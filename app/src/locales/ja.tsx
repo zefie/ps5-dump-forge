@@ -508,7 +508,7 @@ const ja: Messages = {
     cantList: "このフォルダーを開けません：",
     cancel: "キャンセル",
     chooseFolder: "このフォルダーを選択",
-    netOnlyHere: "アーカイブと FPKG はこのデバイスからのみ開けます。",
+    netOnlyHere: "アーカイブはこのデバイスからのみ開けます。",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

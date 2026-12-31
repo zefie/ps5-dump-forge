@@ -215,15 +215,21 @@ pub(crate) fn open_source(
             )
         }
         Kind::Ffpfsc => open_ffpfsc(path)?.0,
-        // The debug passcode: packages this app and ps5upload build use it.
-        Kind::Pkg if crate::ps4::is_ps4_pkg(path) => Box::new(crate::ps4::open_pkg(path)?),
-        Kind::Pkg => Box::new(FpkgSource::open(path, None).map_err(with_path)?),
+        Kind::Pkg => open_pkg(path)?,
         Kind::Archive(_) => bail!(
             "{}: an archive is read through its conversion; convert it first",
             path.display()
         ),
     };
     Ok(Box::new(JunkFiltered::new(image)))
+}
+
+/// A PS5 or PS4 `.pkg`, here or on another device (not junk-filtered).
+pub(crate) fn open_pkg(path: &Path) -> anyhow::Result<Box<dyn SourceTree>> {
+    Ok(match crate::ps4::is_ps4_pkg(path) {
+        true => Box::new(crate::ps4::open_pkg(path)?),
+        false => Box::new(crate::package::open(path)?),
+    })
 }
 
 /// The image inside a `.ffpfsc` (not junk-filtered) and the container's facts.
@@ -764,7 +770,7 @@ fn patch_base_refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static
         return Some("a patch and its base must be on this device: copy them here first");
     }
     let kind = Kind::of(&req.source).ok();
-    let lih = kind == Some(Kind::Pkg) && ps5_dump_forge_fpkg::is_patch(&req.source);
+    let lih = kind == Some(Kind::Pkg) && crate::package::is_patch(&req.source);
     let merges = kind == Some(Kind::Folder)
         || kind == Some(Kind::Pkg) && crate::ps4::is_ps4_pkg(&req.source);
     if !(lih || merges) {
@@ -959,7 +965,7 @@ pub(crate) fn build(
     if kind == Kind::Pkg
         && !rebuild
         && req.patch_base.is_none()
-        && ps5_dump_forge_fpkg::is_patch(&req.source)
+        && crate::package::is_patch(&req.source)
     {
         return Err(preflight_failed(vec![preflight::PATCH_SOURCE.to_string()]));
     }
@@ -1080,8 +1086,8 @@ pub(crate) fn build(
                     match crate::package::key_dat(source.as_mut(), "")? {
                         Some(k) => Some((k, crate::package::KEY_DAT.to_string())),
                         // A keyed DLC `.pkg` rebuilt keeps its key (its licence isn't in the tree).
-                        None if kind == Kind::Pkg && !crate::remote::is_remote(&req.source) => {
-                            ps5_dump_forge_fpkg::entitlement_key(&req.source).map(|k| {
+                        None if kind == Kind::Pkg => {
+                            crate::package::licence_key(&req.source).map(|k| {
                                 (
                                     crate::package::hex(k),
                                     "the source package's licence".to_string(),

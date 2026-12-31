@@ -497,7 +497,7 @@ const zh: Messages = {
     cantList: "无法打开此文件夹：",
     cancel: "取消",
     chooseFolder: "选择此文件夹",
-    netOnlyHere: "压缩包和 FPKG 只能从本设备打开。",
+    netOnlyHere: "压缩包只能从本设备打开。",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

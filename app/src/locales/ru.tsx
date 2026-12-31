@@ -555,7 +555,7 @@ const ru: Messages = {
     cantList: "Не удаётся открыть эту папку:",
     cancel: "Отмена",
     chooseFolder: "Выбрать эту папку",
-    netOnlyHere: "Архивы и FPKG открываются только с этого устройства.",
+    netOnlyHere: "Архивы открываются только с этого устройства.",
   },
   // bookmarks.tsx: the bookmarked folders (Transfer and the File explorer)
   bookmarks: {

@@ -466,7 +466,7 @@ export async function pickSource(onPick: (path: string, isImage: boolean) => voi
   // that the picker's own last folder.
   const start = sourcePicked ? undefined : getPrefs().lastSourceDir || undefined;
   sourcePicked = true;
-  // A saved NAS or peer is a tab: no .pkg or archive there, core reads those from a local path only.
+  // A saved NAS or peer is a tab: no archive there, core reads those from a local path only.
   const p = await pick({
     directory: false,
     folderToo: true,
@@ -491,7 +491,7 @@ const isImagePath = (p: string): boolean => {
   return !!ext && (IMAGE_EXTENSIONS.includes(ext) || ARCHIVE_EXTENSIONS.includes(ext) || /^(part\d+\.rar|r\d\d|\d{3})$/.test(ext));
 };
 
-const NAS_IMAGES = ["exfat", "ffpkg", "ffpfs", "ffpfsc"];
+const NAS_IMAGES = ["exfat", "ffpkg", "ffpfs", "ffpfsc", "pkg"];
 
 /** Read only, like an archive. */
 export const isNas = (path: string | null | undefined): boolean => !!path && /^(smb|ftp|nfs):\/\//i.test(path);

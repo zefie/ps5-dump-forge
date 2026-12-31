@@ -49,10 +49,11 @@ such as `CUSA01234-app0`, Build finds a newer `CUSA01234-patch0` beside it and m
 A paired Forge (a computer or a PS5) and a saved NAS (SMB, FTP or NFS) are sources and outputs like a local
 folder.
 
-- **On-the-fly conversion**: **Build** reads a game folder or image on one device and writes the new image, folder
+- **On-the-fly conversion**: **Build** reads a game folder, image or `.pkg` on one device and writes the new image, folder
   or debug FPKG onto another over the network, without copying the game to this device first. An image is
   written as a `.part`, read back over the network to verify it, then renamed into place; a folder is written
-  file by file. A `.pkg` or an archive source has to be on this device, and a PS4 `.pkg` is written only here.
+  file by file. An archive source has to be on this device, as do a
+  patch or update and the game it goes into, and a PS4 `.pkg` is written only here.
 - **File Transfer** (the **Transfer** tab) copies files and folders from any device to a folder on any other,
   relayed through this one. It can run beside a conversion, and every file's size is checked when it lands. A
   name already there is replaced only once you confirm.
