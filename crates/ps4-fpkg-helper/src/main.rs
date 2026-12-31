@@ -8,7 +8,7 @@
 //! begin-update  <part> <state> <update image> <update folder>
 //! finish-update <part> <state> <output folder> <update folder> <the game's package>
 //! addon  <part> <output folder> <mounted DLC> <folder with its sce_sys>
-//! owned  <output folder> <entitlement4.db> <title id>
+//! owned  <output folder> <entitlement4.db> <title id> [<label of an installed DLC>...]
 //! begin-ps5  <part> <state> <mounted game> <game folder> [<list of files to leave out>]
 //! finish-ps5 <part> <state> <output folder> <game folder>
 //! addon-ps5  <part> <output folder> <mounted DLC> <folder with its sce_sys>
@@ -66,7 +66,7 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
         };
         return Ok(format!("{} {}", made.size, made.path.display()));
     }
-    if let [cmd, dir, db, title_id] = args
+    if let [cmd, dir, db, title_id, installed @ ..] = args
         && cmd == "owned"
     {
         let owned = ps5_dump_forge_core::entitlements::licences(Path::new(db), title_id)?;
@@ -83,6 +83,15 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
                 "L DLC without files: {} ({})",
                 l.name, l.content_id
             ));
+        }
+        // Those have to be downloaded before anything can be made of them.
+        for l in ps5_dump_forge_core::entitlements::with_files(Path::new(db), title_id)? {
+            if !installed.iter().any(|i| l.content_id.ends_with(i.as_str())) {
+                say(format_args!(
+                    "L DLC you own that is NOT INSTALLED here: {} ({})",
+                    l.name, l.content_id
+                ));
+            }
         }
         return Ok(format!("{} {dir}", owned.len()));
     }

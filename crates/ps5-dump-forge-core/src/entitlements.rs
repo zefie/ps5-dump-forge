@@ -126,6 +126,19 @@ fn columns(sql: &str) -> Vec<String> {
 
 /// The licence-only DLC of the title `title_id` that are active in the database at `path`.
 pub fn licences(path: &Path, title_id: &str) -> anyhow::Result<Vec<Licence>> {
+    let ps5 = title_id.starts_with("PPSA");
+    // A PS4 DLC may carry another edition's title id. On the PS5 other games of the same
+    // publisher are related too, whose DLC are not this one's.
+    owned(path, title_id, if ps5 { "PSAL" } else { "PS4AL" }, !ps5)
+}
+
+/// Its active DLC that have files of their own, installed or not.
+pub fn with_files(path: &Path, title_id: &str) -> anyhow::Result<Vec<Licence>> {
+    let ps5 = title_id.starts_with("PPSA");
+    owned(path, title_id, if ps5 { "PSAC" } else { "PS4AC" }, false)
+}
+
+fn owned(path: &Path, title_id: &str, kind_of: &str, others: bool) -> anyhow::Result<Vec<Licence>> {
     let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
     if !bytes.starts_with(b"SQLite format 3\0") || bytes.len() < 512 {
         bail!("{}: not an SQLite database", path.display());
@@ -139,8 +152,6 @@ pub fn licences(path: &Path, title_id: &str) -> anyhow::Result<Vec<Licence>> {
         bytes: &bytes,
         page,
     };
-    let ps5 = title_id.starts_with("PPSA");
-    let kind_of = if ps5 { "PSAL" } else { "PS4AL" };
     let mut found: Vec<Licence> = Vec::new();
     for entry in db.rows(1)? {
         let [
@@ -177,9 +188,7 @@ pub fn licences(path: &Path, title_id: &str) -> anyhow::Result<Vec<Licence>> {
                 continue;
             }
             let json: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-            // A PS4 DLC may carry another edition's title id. On the PS5 other games of the
-            // same publisher are related too, whose DLC are not this one's.
-            let related = !ps5
+            let related = others
                 && (json["relatedTitles"].as_array().into_iter().flatten())
                     .filter_map(|t| t.as_str())
                     .any(|t| t.split('_').next() == Some(title_id));
@@ -387,6 +396,10 @@ mod tests {
         let ps5 = licences(&path, "PPSA00001").unwrap();
         assert_eq!(ps5.len(), 1);
         assert_eq!(ps5[0].name, "Costume");
+        let files = with_files(&path, "PPSA00001").unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "With files");
+        assert!(with_files(&path, "CUSA07023").unwrap().is_empty());
         // Cut short or scrambled: an error or less, never a panic.
         for n in 0..file.len() / 97 {
             let mut bad = file.clone();
