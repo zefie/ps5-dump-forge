@@ -82,8 +82,8 @@ pub(crate) fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync
     })
 }
 
-/// The game's PlayGo tables in the container: game files only when the package kept the game's
-/// own layout, else the builder's metadata.
+/// The game's PlayGo tables in the container: all are game files when the package kept the game's
+/// own layout; else they are the builder's, and only the chunk count and languages are of use.
 const PLAYGO_TABLES: [(u32, &str); 4] = [
     (ids::PLAYGO_CHUNK, "sce_sys/playgo-chunk.dat"),
     (ids::PLAYGO_HASH_TABLE, "sce_sys/playgo-hash-table.dat"),
@@ -446,7 +446,12 @@ impl FpkgSource {
         // The own-layout flag of a game (additional content always has it), without the patch bit:
         // a patch and its target carry their base's flags over generated tables.
         let own_layout = cnt.content_type == 0x20 && cnt.content_flags & 0x0840_0000 == 0x0800_0000;
-        let playgo = PLAYGO_TABLES.into_iter().filter(|_| own_layout);
+        // Any other game's still say how many chunks it may ask about and which languages it
+        // lists: without them a rebuild has one chunk and all 31 languages.
+        let generated = cnt.content_type == 0x20 && cnt.content_flags & 0x0840_0000 == 0;
+        let playgo = PLAYGO_TABLES.into_iter().filter(|(id, _)| {
+            own_layout || generated && matches!(*id, ids::PLAYGO_CHUNK | ids::PLAYGO_SCENARIO_JSON)
+        });
         for (id, path) in container_paths().chain(playgo) {
             let Some(e) = cnt.entry(id) else { continue };
             // An empty slot is how the builder leaves an icon out.

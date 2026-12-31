@@ -66,6 +66,9 @@ pub struct DeltaBase {
     /// A plain full rebuild: nothing of the base image kept, only the patch's container entries
     /// and versions (any plaintext base; the patch carries every block that shifted).
     pub rebuild: bool,
+    /// Not an update: the same game packaged again, its stored image kept and only what goes
+    /// around it made anew. No version, flag or container entry of a patch.
+    pub same: bool,
 }
 
 impl std::fmt::Debug for DeltaBase {
@@ -552,6 +555,7 @@ mod tests {
                 Ok(Vec::new())
             }),
             rebuild: false,
+            same: false,
         };
         tweak(&mut base);
         let rebuild = base.rebuild;

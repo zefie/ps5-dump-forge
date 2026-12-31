@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ps5_dump_forge_fpkg::FpkgSource;
 use ps5upload_fpkg::build::{self, BuildControl, BuildRequest};
+use ps5upload_fpkg::cnt;
 use ps5upload_fpkg::source::{FolderSource, SourceTree};
 
 pub const CONTENT_ID: &str = "UP0000-PPSA01234_00-TESTGAME00000000";
@@ -167,7 +168,6 @@ pub fn build(name: &str, tweak: impl FnOnce(&mut BuildRequest)) -> Built {
         expected.push((e.path.clone(), tree.read(&e.path).unwrap()));
         container_only.push(e.path.clone());
     }
-    expected.sort_by(|a, b| a.0.cmp(&b.0));
     let path = out.path().join("game.pkg");
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -184,6 +184,22 @@ pub fn build(name: &str, tweak: impl FnOnce(&mut BuildRequest)) -> Built {
         &mut BuildControl::default(),
     )
     .unwrap();
+    drop(file);
+    // The builder's chunk table and languages are listed too, as the container holds them.
+    let pkg = std::fs::read(&path).unwrap();
+    let (at, cnt) = container(&pkg);
+    for (id, name) in [
+        (cnt::ids::PLAYGO_CHUNK, "sce_sys/playgo-chunk.dat"),
+        (
+            cnt::ids::PLAYGO_SCENARIO_JSON,
+            "sce_sys/playgo-scenario.json",
+        ),
+    ] {
+        let e = cnt.entry(id).unwrap();
+        let from = at + e.offset as usize;
+        expected.push((name.into(), pkg[from..from + e.size as usize].to_vec()));
+    }
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
     Built {
         path,
         expected,
@@ -240,10 +256,15 @@ pub fn error_of(result: ps5upload_fpkg::Result<FpkgSource>) -> String {
     }
 }
 
-/// Where `imagedigs` sits (by the vendored parser).
+/// A package's container and where it starts (by the vendored parser).
+fn container(pkg: &[u8]) -> (usize, cnt::Cnt) {
+    let at = u64::from_le_bytes(pkg[0x58..0x60].try_into().unwrap()) as usize;
+    (at, cnt::Cnt::from_bytes(pkg[at..].to_vec()).unwrap())
+}
+
+/// Where `imagedigs` sits.
 pub fn imagedigs_at(pkg: &[u8]) -> usize {
-    let cnt_offset = u64::from_le_bytes(pkg[0x58..0x60].try_into().unwrap()) as usize;
-    let cnt = ps5upload_fpkg::cnt::Cnt::from_bytes(pkg[cnt_offset..].to_vec()).unwrap();
-    let e = cnt.entry(ps5upload_fpkg::cnt::ids::IMAGE_DIGESTS).unwrap();
+    let (cnt_offset, cnt) = container(pkg);
+    let e = cnt.entry(cnt::ids::IMAGE_DIGESTS).unwrap();
     cnt_offset + e.offset as usize
 }

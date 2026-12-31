@@ -106,6 +106,8 @@ fn request(source: &Path, format: Format, output: &Path, inner: Option<Format>) 
         patch_rebuild: false,
         whole_game: false,
         strip_dlc_emu: false,
+        playgo_languages: None,
+        keep_data: false,
         entitlement_key: None,
         dlc_beside: false,
         dlc_names: Vec::new(),

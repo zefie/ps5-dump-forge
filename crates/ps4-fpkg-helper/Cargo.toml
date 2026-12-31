@@ -1,0 +1,11 @@
+[package]
+name = "ps4-fpkg-helper"
+description = "Makes a PS4 package while ps5-app-dumper dumps the game"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ps5-dump-forge-core.workspace = true

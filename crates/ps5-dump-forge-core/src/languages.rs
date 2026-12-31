@@ -186,6 +186,60 @@ pub(crate) fn report(tree: &mut dyn SourceTree) -> LanguageReport {
     }
 }
 
+/// A log line when the game's voices are there for some of the languages its package will list and
+/// not for others: a console fetches only the language packs it was asked for, and a dump has no
+/// more than those. The console would show the rest as installed, without a size.
+pub(crate) fn missing_voices(tree: &mut dyn SourceTree) -> Option<String> {
+    use ps5upload_fpkg::cnt_write::{DeclaredBy, game_languages};
+    let mut small = |path: &str| read_small(tree, path, MAX_PARAM_BYTES).unwrap_or_default();
+    let game = game_languages(
+        &small("sce_sys/playgo-scenario.json"),
+        &small("sce_sys/playgo-chunk.dat"),
+        &small("sce_sys/param.json"),
+    );
+    let guessed = matches!(
+        game.declared_by,
+        DeclaredBy::ParamDefault | DeclaredBy::Nothing
+    );
+    let voiced: Vec<Vec<String>> = (tree.files().iter().take(MAX_FILES))
+        .filter(|f| f.size > 0 && !f.path.starts_with("sce_sys/"))
+        .map(|f| {
+            let name = f.path.to_lowercase();
+            (name.split(['/', '_', '.', ' ']).map(str::to_string)).collect::<Vec<_>>()
+        })
+        .filter(|t| t.iter().any(|t| VOICE.contains(&t.as_str())))
+        .collect();
+    // `fr` or `fr-fr` for fr-FR; es-ES and es-419 only by the whole tag or an alias, when both are there.
+    let has = |tag: &str| {
+        let tag = tag.to_lowercase();
+        let code = tag.split('-').next().unwrap_or_default();
+        let more = known(&tag).map_or(&[][..], |t| t.2);
+        (voiced.iter().flatten()).any(|t| *t == tag || t == code || more.contains(&t.as_str()))
+    };
+    let (mut there, gone): (Vec<&str>, Vec<&str>) = game.supported.iter().partition(|l| has(l));
+    if guessed {
+        // All 31 then, so `en` is both of its variants: the one the game starts in is meant.
+        let base = |l: &str| l.split('-').next().unwrap_or_default().to_string();
+        there.retain(|l| base(l) != base(game.default) || *l == game.default);
+    }
+    if there.is_empty() || gone.is_empty() {
+        return None;
+    }
+    let shown = match guessed {
+        true => "all other languages".to_string(),
+        false => gone.join(", "),
+    };
+    Some(format!(
+        "languages: voices only for {}. The console will list {shown} as installed too; to list \
+         only what is here, build with --languages {}",
+        there.join(", "),
+        there.join(",")
+    ))
+}
+
+/// What marks a file as speech in its name.
+const VOICE: [&str; 6] = ["voice", "voices", "vo", "speech", "dub", "voiceover"];
+
 /// [`report`] of `source` as a job opens it; a packed game's files inside the packs are listed
 /// `packed` and counted in no `bytes`.
 pub(crate) fn read(
@@ -269,6 +323,46 @@ mod tests {
         }
         let tree = crate::ScannedFolder::scan(&root, &AtomicBool::new(false)).unwrap();
         (root, Box::new(tree))
+    }
+
+    #[test]
+    fn voices_that_are_not_in_the_dump_are_named() {
+        let scenario = br#"{"chunkDefaultLanguage":"en-US",
+            "chunkSupportedLanguages":["en-US","pt-BR","fr-FR","es-ES"]}"#;
+        let dir = crate::test_dir("missing-voices");
+        let hint = |files: &[&str]| {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("sce_sys")).unwrap();
+            std::fs::create_dir_all(dir.join("content")).unwrap();
+            std::fs::write(dir.join("sce_sys/playgo-scenario.json"), scenario).unwrap();
+            for f in files {
+                std::fs::write(dir.join("content").join(f), b"x").unwrap();
+            }
+            let mut tree = ps5upload_fpkg::source::open(&dir).unwrap();
+            missing_voices(tree.as_mut())
+        };
+        let said = hint(&["lang_en_voice.archive", "lang_fr_text.archive"]).unwrap();
+        assert!(said.ends_with("--languages en-US"), "{said}");
+        assert!(
+            said.contains("list pt-BR, fr-FR, es-ES as installed"),
+            "{said}"
+        );
+        let said = hint(&["lang_en_voice.archive", "lang_es-es_voice.archive"]).unwrap();
+        assert!(said.ends_with("--languages en-US,es-ES"), "{said}");
+        let all = ["en", "pt", "fr", "es-es"].map(|l| format!("lang_{l}_voice.archive"));
+        assert_eq!(hint(&all.each_ref().map(String::as_str)), None);
+        // Nothing declared: all 31 would be listed.
+        std::fs::write(dir.join("content/lang_en_voice.archive"), b"x").unwrap();
+        std::fs::remove_file(dir.join("sce_sys/playgo-scenario.json")).unwrap();
+        for l in ["pt", "fr", "es-es"] {
+            std::fs::remove_file(dir.join(format!("content/lang_{l}_voice.archive"))).unwrap();
+        }
+        let mut again = ps5upload_fpkg::source::open(&dir).unwrap();
+        let said = missing_voices(again.as_mut()).unwrap();
+        assert!(said.ends_with("--languages en-US"), "{said}");
+        // Text alone says nothing.
+        assert_eq!(hint(&["lang_en_text.archive"]), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

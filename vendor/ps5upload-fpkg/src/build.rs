@@ -68,7 +68,7 @@ pub struct BuildRequest {
     /// How hard the Kraken encoder works: `PS5UPLOAD_FPKG_LEVEL` (`fast`, `balanced`,
     /// `smallest`, or `stored` for no compression) overrides the default, Balanced.
     pub level: crate::kraken::Level,
-    /// Narrows the package's PlayGo languages to this one (`fr-FR`, …), or widens them to all
+    /// Narrows the package's PlayGo languages to this one (`fr-FR`, …) or these (`en-US,fr-FR`), or widens them to all
     /// 31 (`all`, [`cnt_write::ALL_LANGUAGES`]). Absent, the package declares the game's own
     /// languages and no others ([`cnt_write::game_languages`]): only its default language when
     /// the game names none.
@@ -1069,7 +1069,7 @@ fn prepare_with(
         _ => param_json,
     };
     let param_json = match &request.delta {
-        Some(base) => {
+        Some(base) if !base.same => {
             if !request.kraken || request.image_mode != crate::ImageMode::PlaintextNoAuth {
                 return format_err("a patch's target is built as a plaintext Kraken package only");
             }
@@ -1081,7 +1081,7 @@ fn prepare_with(
                 },
             )?
         }
-        None => param_json,
+        _ => param_json,
     };
     if let Some(entry) = files.iter_mut().find(|f| f.path == PARAM_JSON) {
         entry.size = param_json.len() as u64;
@@ -1164,9 +1164,14 @@ fn prepare_with(
     let own_layout =
         crate::playgo::OwnLayout::read(&own_chunks, &own_hashes, &own_ficm, &own_scenario)
             .and_then(|own| {
-                let Some(own) = own else {
+                let Some(mut own) = own else {
                     return Ok(None);
                 };
+                if let Some(list) =
+                    (request.language.as_deref()).and_then(cnt_write::chosen_languages)
+                {
+                    own.keep_languages(&list, &own_scenario)?;
+                }
                 let n = own.chunk_count();
                 let pak =
                     crate::playgo::unreal_pak_chunk_max(files.iter().map(|f| f.path.as_str()));
@@ -1190,7 +1195,7 @@ fn prepare_with(
                 if !request.kraken {
                     Err("the build is not Kraken-compressed".to_string())
                 } else if request.delta.is_some() {
-                    Err("an update keeps its base's layout".to_string())
+                    Err("a base package's layout is kept".to_string())
                 } else if mapped == 0 || mapped < total - total / 10 {
                     Err(format!(
                         "its file map places {}% of the game's bytes, not 90%",
@@ -1249,7 +1254,7 @@ fn prepare_with(
         .is_some_and(|o| o.scenario_json.is_some())
     {
         let table = cnt_write::game_languages(b"", &own_chunks, &param_json);
-        progress(&languages_line(None, &table));
+        progress(&languages_line(request.language.as_deref(), &table));
     } else {
         progress(&languages_line(
             request.language.as_deref(),

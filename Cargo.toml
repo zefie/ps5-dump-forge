@@ -9,6 +9,7 @@ members = [
   "crates/ps5-dump-forge-core",
   "crates/ps5-dump-forge-archive",
   "crates/ps5-dump-forge-cli",
+  "crates/ps4-fpkg-helper",
   "crates/ps5-dump-forge-fpkg",
   "crates/ps5-dump-forge-flink",
   "crates/ps5-dump-forge-lz4",

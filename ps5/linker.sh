@@ -18,9 +18,11 @@ for arg in "$@"; do
 done
 obj=/work/target/ps5/shim
 mapfile -t wraps < /work/ps5/shim/syscalls.link
+# The helper (build-helper.sh) is a payload of its own, without the app's tile and installer.
+if [[ -n "${FORGE_HELPER:-}" ]]; then own=("$obj/helper_entry.o"); else own=("$obj/entry.o" "$obj/launcher.o" "$obj/installer.o"); fi
 # rustc passes -nodefaultlibs, so the SDK's native imports are named here; libc++ and libc++abi
 # (static) are for UnRAR's C++ (unrar_sys).
 exec "$PS5_PAYLOAD_SDK/bin/prospero-clang" "${args[@]}" \
-  "$obj/freebsd11.o" "$obj/syscalls.o" "$obj/entry.o" "$obj/compat.o" "$obj/launcher.o" "$obj/installer.o" "${wraps[@]}" \
+  "$obj/freebsd11.o" "$obj/syscalls.o" "$obj/compat.o" "${own[@]}" "${wraps[@]}" \
   -Wl,--wrap=main -Wl,--wrap=fcntl -Wl,--wrap=sysctl -Wl,--wrap=cpuset_getaffinity -Wl,--wrap=pthread_set_name_np -Wl,--error-limit=0 \
   -ldl -lc++ -lc++abi -lunwind -lc -lkernel_web -lSceLibcInternal -lSceNet -lSceSystemService -lSceNotification -lSceAppInstUtil

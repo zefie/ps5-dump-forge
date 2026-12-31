@@ -1,0 +1,163 @@
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index 17a885a4fb873522916be8cee067270bbae9df67..ffe8fa49a9c29638384c6d694955a4c4082efcfd 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -11,8 +11,9 @@
+ //!
+ //! - a container header (`\x7FCNT`, signed under `PkgPublicKeys[3]`), its entries from 0x2000:
+ //!   the keys, the image key wrapped under the fake key, digests, names, the PlayGo files, a
+-//!   debug licence, `param.sfo` (its `PUBTOOLINFO` and `PUBTOOLVER` rewritten), and every file
+-//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...);
++//!   debug licence, `param.sfo` (its `PUBTOOLINFO` and `PUBTOOLVER` rewritten), every file
++//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...),
++//!   and a game's trophy sets (`trophy/trophyNN.trp`);
+ //! - from the next 512 KiB on, an outer PFS of 64 KiB blocks, signed and encrypted (AES-XTS per
+ //!   4 KiB sector) with keys from the content ID and the all-zero passcode, its seed all zeros;
+ //! - its one file, `pfs_image.dat`: a version-6 PFSC whose blocks are stored (or zlib where that
+@@ -24,7 +25,9 @@
+ //! bytes to the next block, but sizes the folder by the entries alone) is sized to hold them;
+ //! only the top `sce_sys` gives entries (LibOrbisPkg also leaves out of the image entry-named
+ //! files of any folder named `sce_sys`); the licence a game already has is kept (Alembic's
+-//! choice). Where neither applies, the package is LibOrbisPkg's byte for byte (tests).
++//! choice); a game's trophy sets are entries, as in Sony's packages (LibOrbisPkg leaves them in
++//! the image, where the console doesn't look: registering the trophies then fails with
++//! 0x80551626 and the game is closed at launch). Where none applies, the package is LibOrbisPkg's byte for byte (tests).
+ //!
+ //! An add-on with files (CATEGORY `ac`, LibOrbisPkg's `pkg_ps4_ac_data`) is written too: type AC,
+ //! no PlayGo entries, no keystone, no least image size, and always a debug licence, which carries
+@@ -553,6 +556,11 @@ fn entry_id_for_path(rel: &str) -> Option<u32> {
+     None
+ }
+ 
++/// The entry ID of a trophy set, by its path inside `sce_sys`.
++fn trophy_entry(rel: &str) -> Option<u32> {
++    entry_id_for_path(rel).filter(|id| (0x1400..0x1464).contains(id))
++}
++
+ /// `sce_sys` files the package makes again, never taken from the game; `param.json` is what
+ /// our images of a PS4 game carry ([`crate::ps4_param`]), never part of a package.
+ fn generated(name: &str) -> bool {
+@@ -2073,6 +2081,8 @@ pub fn write(
+         /// sce_sys files that become entries: (ID, name, source path).
+         entries: Vec<(u32, String, String)>,
+         empty_dirs: Vec<String>,
++        /// An add-on reads as its image alone, so its trophy sets stay there.
++        addon: bool,
+     }
+     fn add(w: &mut Walk, node: &Node, dir: usize, rel: Option<&str>, path: &str) {
+         let top = dir == 0;
+@@ -2135,6 +2145,13 @@ pub fn write(
+                     continue;
+                 }
+             }
++            if let Some(rel) = rel.filter(|_| !w.addon) {
++                let name = format!("{rel}{name}");
++                if let Some(id) = trophy_entry(&name) {
++                    w.entries.push((id, name, src.clone()));
++                    continue;
++                }
++            }
+             w.fs.add_file(FsFile {
+                 name: name.clone(),
+                 parent: dir,
+@@ -2152,6 +2169,7 @@ pub fn write(
+         licence_info: None,
+         entries: Vec::new(),
+         empty_dirs: Vec::new(),
++        addon,
+     };
+     add(&mut w, &root, 0, None, "");
+     let Some(sce_sys) = w.sce_sys else {
+@@ -3135,6 +3153,92 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&d);
+     }
+ 
++    /// The container's trophy entries, `(id, name, bytes)`, read without our reader.
++    fn trophy_entries(pkg: &[u8]) -> Vec<(u32, String, Vec<u8>)> {
++        let be = |at: usize| u32::from_be_bytes(pkg[at..at + 4].try_into().unwrap()) as usize;
++        let rows: Vec<usize> = (0..be(0x10)).map(|i| be(0x18) + i * 32).collect();
++        let names = be(*rows.iter().find(|r| be(**r) == 0x200).unwrap() + 16);
++        rows.into_iter()
++            .filter(|r| (0x1400..0x1464).contains(&be(*r)))
++            .map(|r| {
++                assert_eq!((be(r + 8), be(r + 12)), (0, 0), "stored in the clear");
++                let name = &pkg[names + be(r + 4)..];
++                let end = name.iter().position(|b| *b == 0).unwrap();
++                (
++                    be(r) as u32,
++                    String::from_utf8(name[..end].to_vec()).unwrap(),
++                    pkg[be(r + 16)..be(r + 16) + be(r + 20)].to_vec(),
++                )
++            })
++            .collect()
++    }
++
++    /// The console registers trophies from the container, never from the image.
++    #[test]
++    fn ps4_trophy_sets_are_container_entries() {
++        let d = dir("trophy");
++        let src = d.join("src");
++        game(&src);
++        std::fs::create_dir_all(src.join("sce_sys/trophy")).unwrap();
++        std::fs::create_dir_all(src.join("data/trophy")).unwrap();
++        // Larger than the 512 KiB the container's body is aligned to.
++        let first: Vec<u8> = (0..700_001u32).map(|i| (i % 251) as u8).collect();
++        for (rel, bytes) in [
++            ("sce_sys/trophy/trophy00.trp", first.as_slice()),
++            ("sce_sys/trophy/trophy01.trp", b"second"),
++            ("sce_sys/trophy/notes.txt", b"kept in the image"),
++            ("data/trophy/trophy00.trp", b"the game's own"),
++        ] {
++            std::fs::write(src.join(rel), bytes).unwrap();
++        }
++        let want = vec![
++            (0x1400, "trophy/trophy00.trp".to_string(), first),
++            (
++                0x1401,
++                "trophy/trophy01.trp".to_string(),
++                b"second".to_vec(),
++            ),
++        ];
++        for level in [0, 6] {
++            // `build` reads every file back too.
++            let (path, written) = build(&d, level);
++            assert_eq!(trophy_entries(&std::fs::read(&path).unwrap()), want);
++            assert_eq!(
++                (written.files.iter())
++                    .filter(|f| f.path.contains("trophy/"))
++                    .count(),
++                4
++            );
++        }
++
++        // And from a package as the source.
++        let pkg = d.join("game-0.pkg");
++        let mut tree = crate::source::open(&pkg).unwrap();
++        let again = d.join("again.pkg");
++        let mut out = std::fs::OpenOptions::new()
++            .read(true)
++            .write(true)
++            .create_new(true)
++            .open(&again)
++            .unwrap();
++        let cancel = AtomicBool::new(false);
++        let options = Options {
++            time: Some(1_700_000_000),
++            zlib_level: 0,
++        };
++        write(
++            tree.as_mut(),
++            &mut out,
++            &options,
++            &mut |_, _, _| {},
++            &cancel,
++        )
++        .unwrap();
++        drop(out);
++        assert_eq!(trophy_entries(&std::fs::read(&again).unwrap()), want);
++        let _ = std::fs::remove_dir_all(&d);
++    }
++
+     #[test]
+     fn ps4_stored_package_bytes_are_pinned() {
+         let d = dir("pin");

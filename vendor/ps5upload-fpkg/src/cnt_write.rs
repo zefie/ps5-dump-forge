@@ -321,8 +321,19 @@ fn scenario_json(list: &[&str], default: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// `codes`, separated by commas, each one of [`SCENARIO_LANGUAGES`] and in its order; `None` when
+/// one isn't.
+pub fn chosen_languages(codes: &str) -> Option<Vec<&'static str>> {
+    let named = (codes.split(','))
+        .map(|c| known_language(c.trim()))
+        .collect::<Option<Vec<_>>>()?;
+    let list = SCENARIO_LANGUAGES.iter().filter(|l| named.contains(l));
+    Some(list.copied().collect())
+}
+
 /// The languages a package declares: `language` when it is one of [`SCENARIO_LANGUAGES`] (that
-/// one alone), all 31 starting in the game's default when it is [`ALL_LANGUAGES`], and otherwise
+/// one alone), or several of them separated by commas (starting in the game's default when it is
+/// one of those), all 31 starting in the game's default when it is [`ALL_LANGUAGES`], and otherwise
 /// the game's own (`game`, see [`game_languages`]) exactly.
 pub fn declared_languages(
     language: Option<&str>,
@@ -330,8 +341,15 @@ pub fn declared_languages(
 ) -> (Vec<&'static str>, &'static str) {
     match language {
         Some(ALL_LANGUAGES) => (SCENARIO_LANGUAGES.to_vec(), game.default),
-        Some(code) => match known_language(code) {
-            Some(one) => (vec![one], one),
+        Some(codes) => match chosen_languages(codes) {
+            Some(list) => {
+                let default = if list.contains(&game.default) {
+                    game.default
+                } else {
+                    list[0]
+                };
+                (list, default)
+            }
             None => (game.supported.clone(), game.default),
         },
         None => (game.supported.clone(), game.default),
@@ -1010,6 +1028,20 @@ mod tests {
     /// The pairs read from Publishing Tools packages: a game, an app, and a DLC, whose
     /// param.json (trimmed from Clair Obscur's Deluxe Edition Upgrade) names no category or
     /// DRM type.
+    #[test]
+    fn several_languages_can_be_chosen() {
+        let game = GameLanguages {
+            supported: vec!["en-US", "fr-FR", "pt-BR"],
+            default: "en-US",
+            declared_by: DeclaredBy::Scenario,
+        };
+        let of = |l: &str| declared_languages(Some(l), &game);
+        assert_eq!(of("fr-FR, en-US"), (vec!["en-US", "fr-FR"], "en-US"));
+        assert_eq!(of("pt-BR"), (vec!["pt-BR"], "pt-BR"));
+        assert_eq!(of("fr-FR,xx"), (game.supported.clone(), "en-US"));
+        assert_eq!(chosen_languages("fr-FR,xx"), None);
+    }
+
     #[test]
     fn the_content_class_follows_the_param_json() {
         let game = br#"{"applicationCategoryType": 0, "applicationDrmType": "standard"}"#;

@@ -1,0 +1,407 @@
+diff --git a/ps5upload-fpkg/src/license.rs b/ps5upload-fpkg/src/license.rs
+index 9525645d2fff5e9d95d0ea38e1c9856c10bcfd10..dbca233468884f2ffb6a66039d3817139b414e19 100644
+--- a/ps5upload-fpkg/src/license.rs
++++ b/ps5upload-fpkg/src/license.rs
+@@ -55,6 +55,16 @@ pub fn ps4_license_ac(content_id: &str, key: [u8; 16]) -> (Vec<u8>, Vec<u8>) {
+     )
+ }
+ 
++/// The same of one without files (`pkg_ps4_ac_nodata`).
++pub fn ps4_license_al(content_id: &str) -> (Vec<u8>, Vec<u8>) {
++    let mut info = license_info_for(content_id, 0x1C);
++    info[64..68].copy_from_slice(&1u32.to_be_bytes());
++    (
++        dat(content_id, 0xF, 0x1C, Some([0; 16])).to_vec(),
++        info.to_vec(),
++    )
++}
++
+ /// The additional-content licence LibProsperoPkg writes: type 33, `d[86..88]` 0, `key` in the secret.
+ pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
+     dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index 5f604319b2c7f773d5a3bc5ac2522215b15bfd92..872d78dc46eb02a329d4c4990aafa3e57b250515 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -72,6 +72,7 @@ const SECTOR: u64 = 0x1000;
+ const BODY_OFFSET: u64 = 0x2000;
+ const CONTENT_TYPE_GD: u32 = 0x1A;
+ const CONTENT_TYPE_AC: u32 = 0x1B;
++const CONTENT_TYPE_AL: u32 = 0x1C;
+ const DRM_PS4: u32 = 0xF;
+ /// Blocks read, signed and encrypted together: 8 MiB.
+ const BATCH: usize = 128;
+@@ -1965,6 +1966,8 @@ struct Header {
+     package_size: u64,
+     pfs_image_digest: [u8; 32],
+     pfs_signed_digest: [u8; 32],
++    /// A licence alone (type AL): no image, and nothing said about one.
++    bare: bool,
+ }
+ 
+ impl Header {
+@@ -1982,7 +1985,8 @@ impl Header {
+         h[0x40..0x40 + self.content_id.len()].copy_from_slice(self.content_id.as_bytes());
+         put_be32(h, 0x70, DRM_PS4);
+         put_be32(h, 0x74, self.content_type);
+-        put_be32(h, 0x78, 0x0A00_0000); // Unk_x8000000 | GD_AC
++        // Unk_x8000000 | GD_AC
++        put_be32(h, 0x78, if self.bare { 0x0800_0000 } else { 0x0A00_0000 });
+         put_be32(h, 0x7C, self.promote_size);
+         put_be32(h, 0x80, 0x2016_1020);
+         put_be32(h, 0x84, 0x0173_8551);
+@@ -1992,6 +1996,9 @@ impl Header {
+         h[0x140..0x160].copy_from_slice(&self.digest_table);
+         h[0x160..0x180].copy_from_slice(&self.body_digest);
+         put_be32(h, 0x400, 1);
++        if self.bare {
++            return;
++        }
+         put_be32(h, 0x404, 1);
+         put_be64(h, 0x408, 0x8000_0000_0000_03CC);
+         put_be64(h, 0x410, self.pfs_offset);
+@@ -2047,6 +2054,203 @@ fn each_block(buf: &mut [u8], job: &(dyn Fn(usize, &mut [u8]) + Sync)) {
+     });
+ }
+ 
++/// An entry's two flag words: encrypted or not, and with which key.
++fn entry_flags(id: u32) -> (u32, u32) {
++    match id {
++        0x1 => (0x4000_0000, 0),
++        0x10 => (0x6000_0000, 0),
++        0x20 => (0xE000_0000, 3 << 12),
++        0x80 => (0x6000_0000, 0),
++        0x100 => (0x6000_0000, 0),
++        0x200 => (0x4000_0000, 0),
++        0x400 => (0x8000_0000, 3 << 12),
++        0x401 => (0x8000_0000, 2 << 12),
++        _ => (0, 0),
++    }
++}
++
++// The first entries, the same in every package.
++const K_KEYS: usize = 0;
++const K_IMAGE_KEY: usize = 1;
++const K_GENERAL: usize = 2;
++const K_METAS: usize = 3;
++const K_DIGESTS: usize = 4;
++const K_NAMES: usize = 5;
++
++/// FinishPkg's second half: the container of laid out `entries`, with its digests and signature.
++fn seal(
++    entries: &mut [Entry],
++    header: &mut Header,
++    content_id: &str,
++    passcode: &str,
++) -> Result<Vec<u8>> {
++    let count = entries.len();
++    let mut body = vec![0u8; (BODY_OFFSET + header.body_size) as usize];
++    let mut sorted: Vec<usize> = (0..count).collect();
++    sorted.sort_by_key(|i| entries[*i].id);
++    let mut metas = vec![0u8; count * 32];
++    for (i, e) in sorted.iter().enumerate() {
++        metas[i * 32..i * 32 + 32].copy_from_slice(&entries[*e].row());
++    }
++    entries[K_METAS].data = metas;
++    for e in entries.iter() {
++        let mut data = e.data.clone();
++        data.resize(e.size as usize, 0);
++        if e.flags1 & 0x8000_0000 != 0 {
++            if !data.len().is_multiple_of(16) {
++                return format_err("an encrypted entry is not a multiple of 16 bytes");
++            }
++            let key = package_key(content_id, passcode, (e.flags2 >> 12) & 0xF);
++            let mut seed_in = e.row().to_vec();
++            seed_in.extend_from_slice(&key);
++            let seed = sha256(&seed_in);
++            let mut k = [0u8; 16];
++            k.copy_from_slice(&seed[16..]);
++            let mut iv = [0u8; 16];
++            iv.copy_from_slice(&seed[..16]);
++            crate::crypto::aes128_cbc_encrypt(&k, iv, &mut data);
++        }
++        let at = e.offset as usize;
++        if at + data.len() > body.len() {
++            return format_err("a container entry runs into the image");
++        }
++        body[at..at + data.len()].copy_from_slice(&data);
++    }
++    {
++        let digests_at = entries[K_DIGESTS].offset as usize;
++        for (i, e) in sorted.iter().enumerate().skip(1) {
++            let e = &entries[*e];
++            let d = sha256(&body[e.offset as usize..(e.offset + e.size) as usize]);
++            entries[K_DIGESTS].data[i * 32..i * 32 + 32].copy_from_slice(&d);
++            body[digests_at + i * 32..digests_at + i * 32 + 32].copy_from_slice(&d);
++        }
++        header.body_digest =
++            sha256(&body[BODY_OFFSET as usize..(BODY_OFFSET + header.body_size) as usize]);
++        header.digest_table = sha256(&entries[K_DIGESTS].data);
++        let slice = |e: &Entry, size: u32| &body[e.offset as usize..(e.offset + size) as usize];
++        let mut sc = Vec::new();
++        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS, K_DIGESTS] {
++            sc.extend_from_slice(slice(&entries[k], entries[k].size));
++        }
++        header.sc_entries1 = sha256(&sc);
++        sc.clear();
++        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS] {
++            let size = if k == K_METAS {
++                6 * 0x20
++            } else {
++                entries[k].size
++            };
++            sc.extend_from_slice(slice(&entries[k], size));
++        }
++        header.sc_entries2 = sha256(&sc);
++    }
++    header.write(&mut body);
++    let head = sha256(&body[..0xFE0]);
++    body[0xFE0..0x1000].copy_from_slice(&head);
++    let whole_head = sha256(&body[..0x1000]);
++    let signature = mt_wrap(public_key(3), &whole_head);
++    body[0x1000..0x1100].copy_from_slice(&signature);
++    Ok(body)
++}
++
++/// Today (UTC) as `yyyymmdd`.
++pub fn today() -> String {
++    let now = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(0, |d| d.as_secs() as i64);
++    let (y, m, d) = civil_from_days(now.div_euclid(86_400));
++    format!("{y:04}{m:02}{d:02}")
++}
++
++/// Writes the package of a PS4 DLC that only unlocks what its game has (type AL, LibOrbisPkg's
++/// `pkg_ps4_ac_nodata`): `param.sfo` and a debug licence. `date`: `yyyymmdd`, its creation date.
++pub fn write_licence(content_id: &str, title: &str, date: &str, out: &mut File) -> Result<u64> {
++    let shaped = content_id.len() == 36
++        && content_id.is_ascii()
++        && &content_id[6..7] == "-"
++        && &content_id[16..20] == "_00-"
++        && content_id
++            .bytes()
++            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-' || c == b'_');
++    if !shaped {
++        return format_err(format!(
++            "{content_id} is not a content ID like UP0000-CUSA00000_00-0000000000000000"
++        ));
++    }
++    if !digits(date, 8) {
++        return format_err("the date is not yyyymmdd");
++    }
++    let title: String = title.chars().take(40).collect();
++    let info = format!("c_date={date}");
++    let sfo = param_sfo(&[
++        ("ATTRIBUTE", SfoField::Number(0)),
++        ("CATEGORY", SfoField::Text("ac", 4)),
++        ("CONTENT_ID", SfoField::Text(content_id, 48)),
++        ("FORMAT", SfoField::Text("obs", 4)),
++        ("PUBTOOLINFO", SfoField::Text(&info, 0x200)),
++        ("PUBTOOLVER", SfoField::Number(0x0289_0000)),
++        ("TITLE", SfoField::Text(&title, 128)),
++        ("TITLE_ID", SfoField::Text(&content_id[7..16], 12)),
++        ("VERSION", SfoField::Text("01.00", 8)),
++    ])?;
++    let passcode = DEFAULT_PASSCODE;
++    let ekpfs = package_key(content_id, passcode, 1);
++    let (licence, licence_info) = license::ps4_license_al(content_id);
++    // As every package: the fixed ones, then the licence, param.sfo and the reserved one.
++    let mut entries = vec![
++        Entry::new(0x10, None, entry_keys(content_id, passcode)),
++        Entry::new(0x20, None, mt_wrap(&keys::PS4_FAKE_MODULUS, &ekpfs)),
++        Entry::new(0x80, None, vec![0u8; 0x180]),
++        Entry::new(0x100, None, Vec::new()),
++        Entry::new(0x1, None, Vec::new()),
++        Entry::new(0x200, None, b"\0param.sfo\0".to_vec()),
++        Entry::new(0x400, None, licence),
++        Entry::new(0x401, None, licence_info),
++        Entry::new(0x1000, Some("param.sfo"), sfo.clone()),
++        Entry::new(0x409, None, vec![0u8; 0x2000]),
++    ];
++    let count = entries.len();
++    entries[K_DIGESTS].data = vec![0u8; count * 32];
++    let mut offset = BODY_OFFSET;
++    for (i, e) in entries.iter_mut().enumerate() {
++        (e.flags1, e.flags2) = entry_flags(e.id);
++        e.name_offset = u32::from(e.name.is_some());
++        e.offset = offset as u32;
++        e.size = match i {
++            K_METAS => count * 32,
++            _ => e.data.len(),
++        } as u32;
++        offset = align(offset + u64::from(e.size), 16);
++    }
++    let mut header = Header {
++        entry_count: count as u32,
++        main_ent_data_size: (2048 + 256 + 0x180 + count * 32 + count * 32) as u32,
++        body_size: align(offset, 0x80000) - BODY_OFFSET,
++        content_id: content_id.to_string(),
++        content_type: CONTENT_TYPE_AL,
++        bare: true,
++        ..Header::default()
++    };
++    let major = sha256(b"ATTRIBUTE0x00000000CATEGORYacFORMATobsPUBTOOLVER0x02890000");
++    let mut content = vec![0u8; 56];
++    content[..36].copy_from_slice(content_id.as_bytes());
++    put_be32(&mut content, 48, DRM_PS4);
++    put_be32(&mut content, 52, CONTENT_TYPE_AL);
++    content.extend_from_slice(&major);
++    let g = &mut entries[K_GENERAL].data;
++    put_be16(g, 0, 0xD256);
++    put_be16(g, 2, 0x100);
++    put_be32(g, 0x1C, 0x2 | 0x8 | 0x20 | 0x40); // no digest of a game's image
++    g[0x20..0x40].copy_from_slice(&sha256(&content));
++    g[0x60..0x80].copy_from_slice(&header.digest());
++    g[0xA0..0xC0].copy_from_slice(&major);
++    g[0xC0..0xE0].copy_from_slice(&sha256(&sfo));
++    let package = seal(&mut entries, &mut header, content_id, passcode)?;
++    write_at(out, 0, &package)?;
++    out.sync_all()?;
++    Ok(package.len() as u64)
++}
++
+ /// Writes the PS4 package of the game in `tree` to `out` (empty, readable and writable); see
+ /// the module docs. `progress` hears each step's bytes done and total.
+ pub fn write(
+@@ -2402,12 +2606,6 @@ fn write_phase(
+     };
+ 
+     // The entries, in body order.
+-    const K_KEYS: usize = 0;
+-    const K_IMAGE_KEY: usize = 1;
+-    const K_GENERAL: usize = 2;
+-    const K_METAS: usize = 3;
+-    const K_DIGESTS: usize = 4;
+-    const K_NAMES: usize = 5;
+     // A game's only: an add-on has no PlayGo entries.
+     const K_CHUNK_DAT: usize = 6;
+     const K_CHUNK_SHA: usize = 7;
+@@ -2541,17 +2739,7 @@ fn write_phase(
+         loop {
+             let mut offset = BODY_OFFSET;
+             for i in 0..count {
+-                let (f1, f2) = match entries[i].id {
+-                    0x1 => (0x4000_0000, 0),
+-                    0x10 => (0x6000_0000, 0),
+-                    0x20 => (0xE000_0000, 3 << 12),
+-                    0x80 => (0x6000_0000, 0),
+-                    0x100 => (0x6000_0000, 0),
+-                    0x200 => (0x4000_0000, 0),
+-                    0x400 => (0x8000_0000, 3 << 12),
+-                    0x401 => (0x8000_0000, 2 << 12),
+-                    _ => (0, 0),
+-                };
++                let (f1, f2) = entry_flags(entries[i].id);
+                 entries[i].flags1 = f1;
+                 entries[i].flags2 = f2;
+                 entries[i].offset = offset as u32;
+@@ -2833,71 +3021,7 @@ fn write_phase(
+         g[0xA0..0xC0].copy_from_slice(&major_digest);
+         g[0xC0..0xE0].copy_from_slice(&param_digest);
+     }
+-    let mut body = vec![0u8; header.pfs_offset as usize];
+-    let mut sorted: Vec<usize> = (0..count).collect();
+-    sorted.sort_by_key(|i| entries[*i].id);
+-    let mut metas = vec![0u8; count * 32];
+-    for (i, e) in sorted.iter().enumerate() {
+-        metas[i * 32..i * 32 + 32].copy_from_slice(&entries[*e].row());
+-    }
+-    entries[K_METAS].data = metas;
+-    for e in &entries {
+-        let mut data = e.data.clone();
+-        data.resize(e.size as usize, 0);
+-        if e.flags1 & 0x8000_0000 != 0 {
+-            if !data.len().is_multiple_of(16) {
+-                return format_err("an encrypted entry is not a multiple of 16 bytes");
+-            }
+-            let key = package_key(&content_id, passcode, (e.flags2 >> 12) & 0xF);
+-            let mut seed_in = e.row().to_vec();
+-            seed_in.extend_from_slice(&key);
+-            let seed = sha256(&seed_in);
+-            let mut k = [0u8; 16];
+-            k.copy_from_slice(&seed[16..]);
+-            let mut iv = [0u8; 16];
+-            iv.copy_from_slice(&seed[..16]);
+-            crate::crypto::aes128_cbc_encrypt(&k, iv, &mut data);
+-        }
+-        let at = e.offset as usize;
+-        if at + data.len() > body.len() {
+-            return format_err("a container entry runs into the image");
+-        }
+-        body[at..at + data.len()].copy_from_slice(&data);
+-    }
+-    {
+-        let digests_at = entries[K_DIGESTS].offset as usize;
+-        for (i, e) in sorted.iter().enumerate().skip(1) {
+-            let e = &entries[*e];
+-            let d = sha256(&body[e.offset as usize..(e.offset + e.size) as usize]);
+-            entries[K_DIGESTS].data[i * 32..i * 32 + 32].copy_from_slice(&d);
+-            body[digests_at + i * 32..digests_at + i * 32 + 32].copy_from_slice(&d);
+-        }
+-        header.body_digest =
+-            sha256(&body[BODY_OFFSET as usize..(BODY_OFFSET + header.body_size) as usize]);
+-        header.digest_table = sha256(&entries[K_DIGESTS].data);
+-        let slice = |e: &Entry, size: u32| &body[e.offset as usize..(e.offset + size) as usize];
+-        let mut sc = Vec::new();
+-        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS, K_DIGESTS] {
+-            sc.extend_from_slice(slice(&entries[k], entries[k].size));
+-        }
+-        header.sc_entries1 = sha256(&sc);
+-        sc.clear();
+-        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS] {
+-            let size = if k == K_METAS {
+-                6 * 0x20
+-            } else {
+-                entries[k].size
+-            };
+-            sc.extend_from_slice(slice(&entries[k], size));
+-        }
+-        header.sc_entries2 = sha256(&sc);
+-    }
+-    header.write(&mut body);
+-    let head = sha256(&body[..0xFE0]);
+-    body[0xFE0..0x1000].copy_from_slice(&head);
+-    let whole_head = sha256(&body[..0x1000]);
+-    let signature = mt_wrap(public_key(3), &whole_head);
+-    body[0x1000..0x1100].copy_from_slice(&signature);
++    let body = seal(&mut entries, &mut header, &content_id, passcode)?;
+     write_at(out, 0, &body)?;
+     // On the drive before the package is read back and named: `File::flush` does nothing, and
+     // a write the system only reports late (a full or failing drive, a network share) then
+@@ -3679,6 +3803,35 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&d);
+     }
+ 
++    /// What LibOrbisPkg 6434772's `pkg_build` makes of the same param.sfo, byte for byte.
++    #[test]
++    fn ps4_licence_package_bytes_are_pinned() {
++        let d = dir("licence");
++        std::fs::create_dir_all(&d).unwrap();
++        let path = d.join("dlc.pkg");
++        let mut out = std::fs::File::create(&path).unwrap();
++        let id = "UP0177-CUSA07023_00-SONICMANIA000001";
++        let size = write_licence(id, "Encore DLC", "20230403", &mut out).unwrap();
++        let bytes = std::fs::read(&path).unwrap();
++        assert_eq!((size, bytes.len()), (0x80000, 0x80000));
++        let hex: String = sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect();
++        assert_eq!(
++            hex,
++            "760158c6af6866ad164c2202692ffc97c16d13179d4cf3f55d4b6020c68854f3"
++        );
++        let info = crate::ps4_pkg::peek_path(&path).unwrap().unwrap();
++        assert_eq!((info.kind, info.has_image), (Ps4Kind::Addon, false));
++        assert_eq!(info.content_id, id);
++        for bad in [
++            "",
++            "UP0177-CUSA07023_00-short",
++            "up0177-CUSA07023_00-SONICMANIA000001",
++        ] {
++            assert!(write_licence(bad, "x", "20230403", &mut out).is_err());
++        }
++        let _ = std::fs::remove_dir_all(&d);
++    }
++
+     #[test]
+     fn ps4_stored_package_bytes_are_pinned() {
+         let d = dir("pin");

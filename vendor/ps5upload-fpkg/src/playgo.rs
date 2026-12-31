@@ -987,6 +987,41 @@ impl OwnLayout {
         }))
     }
 
+    /// Keeps only the game's languages that are in `chosen`, for a dump of a console that never
+    /// fetched the others. Every chunk stays, as the game may ask about any: one that was for
+    /// other languages alone is empty in such a dump, and is for the kept ones then.
+    /// `scenario_json` is what [`Self::read`] got.
+    pub fn keep_languages(
+        &mut self,
+        chosen: &[&str],
+        scenario_json: &[u8],
+    ) -> std::result::Result<(), String> {
+        let kept = self.language_mask & chosen.iter().fold(0, |m, l| m | language_bit(l));
+        if kept == 0 {
+            return Err(format!(
+                "none of the chosen languages is the game's ({})",
+                language_list(self.language_mask).join(", ")
+            ));
+        }
+        if self.scenario_json.is_some() {
+            self.scenario_json = Some(check_scenario_json(
+                scenario_json,
+                self.scenarios.len(),
+                self.default_scenario,
+                kept,
+            )?);
+        }
+        self.language_mask = kept;
+        // An index into the 31, as in the header.
+        if kept >> 63u16.saturating_sub(self.default_language) & 1 == 0 {
+            self.default_language = kept.leading_zeros() as u16;
+        }
+        for m in &mut self.masks {
+            *m = if *m & kept == 0 { kept } else { *m & kept };
+        }
+        Ok(())
+    }
+
     pub fn chunk_count(&self) -> u16 {
         self.masks.len() as u16
     }
@@ -1417,6 +1452,45 @@ mod tests {
     const SCENARIO_JSON: &str = r#"{"scenarioCount":2,"scenarioDefaultId":0,"scenarioDefaultLanguage":"en-US",
         "scenarios":[{"id":0,"type":"playmode","en-US":{"title":"Story"}},{"id":1,"type":"playmode","en-US":{"title":"Extra"}}],
         "chunkSupportedLanguages":["ja-JP","en-US","fr-FR","de-DE"],"chunkDefaultLanguage":"en-US"}"#;
+
+    #[test]
+    fn languages_the_dump_lacks_are_dropped() {
+        let bits = |l: &[&str]| l.iter().fold(0, |m, l| m | language_bit(l));
+        let all = bits(&["ja-JP", "en-US", "fr-FR", "de-DE"]);
+        let own = OwnLayout {
+            labels: vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()],
+            masks: vec![all, bits(&["en-US", "de-DE"]), bits(&["fr-FR"])],
+            language_mask: all,
+            default_language: 0,
+            default_scenario: 0,
+            scenarios: [0, 1]
+                .map(|_| Scenario {
+                    kind: 0x21,
+                    initial: 1,
+                    chunks: vec![0, 1, 2],
+                    label: Vec::new(),
+                })
+                .to_vec(),
+            content_id: String::new(),
+            seed: 0,
+            key: 0,
+            files: Vec::new(),
+            scenario_json: Some(Vec::new()),
+        };
+        let mut kept = own.clone();
+        kept.keep_languages(&["en-US", "it-IT"], SCENARIO_JSON.as_bytes())
+            .unwrap();
+        let en = bits(&["en-US"]);
+        // The French chunk stays, empty in such a dump.
+        assert_eq!((kept.language_mask, &kept.masks[..]), (en, &[en; 3][..]));
+        assert_eq!(kept.default_language, 1);
+        let v: serde_json::Value =
+            serde_json::from_slice(kept.scenario_json.as_deref().unwrap()).unwrap();
+        assert_eq!(v["chunkSupportedLanguages"], serde_json::json!(["en-US"]));
+        assert_eq!(v["scenarios"][1]["en-US"]["title"], "Extra");
+        let why = own.clone().keep_languages(&["it-IT"], b"").unwrap_err();
+        assert!(why.contains("ja-JP, en-US, fr-FR, de-DE"), "{why}");
+    }
 
     #[test]
     fn own_layout_reads_a_publishing_tools_table() {

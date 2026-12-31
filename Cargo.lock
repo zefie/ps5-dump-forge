@@ -2556,6 +2556,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ps4-fpkg-helper"
+version = "0.7.3"
+dependencies = [
+ "anyhow",
+ "ps5-dump-forge-core",
+]
+
+[[package]]
 name = "ps5-dump-forge-archive"
 version = "0.7.3"
 dependencies = [

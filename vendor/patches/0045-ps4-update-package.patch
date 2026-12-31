@@ -1,0 +1,468 @@
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index 872d78dc46eb02a329d4c4990aafa3e57b250515..e59dad9fb8e2e63ba64f27ae285fd847e6c5dedf 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -1658,6 +1658,66 @@ pub struct Options {
+     pub time: Option<i64>,
+     /// zlib level of `pfs_image.dat`'s 64 KiB blocks, 0..=9; 0 stores every block.
+     pub zlib_level: u32,
++    /// The package of the game that this one, an update (CATEGORY `gp`), is for.
++    pub base: Option<Base>,
++}
++
++/// What an update's package says of the game's it goes over. Read from two of Sony's (Sonic Mania
++/// 1.04 and FINAL FANTASY TYPE-0 1.01) against the game's: its general digests are of type 0x101
++/// and hold the game's content and image digests, and it carries the game's chunk table. It has
++/// no licence of its own and no `nptitle.dat`, and flags 0x62000000 where the game has 0x02000000.
++/// So an update is made for one package of its game, and presumably goes over no other.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Base {
++    pub content_id: String,
++    content: [u8; 32],
++    game: [u8; 32],
++    chunk_dat: Vec<u8>,
++}
++
++impl Base {
++    /// The base an update's [`begin`] is told of, before its package is there: only its size counts.
++    pub fn later(content_id: &str) -> Self {
++        Self {
++            content_id: content_id.to_string(),
++            content: [0; 32],
++            game: [0; 32],
++            chunk_dat: vec![0; 416],
++        }
++    }
++
++    /// Of the game's package at `path`, one of ours.
++    pub fn read(path: &std::path::Path) -> Result<Self> {
++        let mut file = File::open(path)?;
++        let mut head = vec![0u8; 0x80];
++        read_at(&mut file, 0, &mut head)?;
++        let be32 = |b: &[u8], at: usize| {
++            u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize
++        };
++        if &head[..4] != b"\x7FCNT" || be32(&head, 0x74) != CONTENT_TYPE_GD as usize {
++            return format_err("the game's package isn't a PS4 game's");
++        }
++        let mut rows = vec![0u8; be32(&head, 0x10).min(4096) * 32];
++        read_at(&mut file, be32(&head, 0x18) as u64, &mut rows)?;
++        let mut entry = |id: usize| -> Result<Vec<u8>> {
++            let Some(row) = rows.chunks(32).find(|r| be32(r, 0) == id) else {
++                return format_err(format!("the game's package has no entry {id:#x}"));
++            };
++            let mut data = vec![0u8; be32(row, 20).min(1 << 20)];
++            read_at(&mut file, be32(row, 16) as u64, &mut data)?;
++            Ok(data)
++        };
++        let (digests, chunk_dat) = (entry(0x80)?, entry(0x1001)?);
++        if digests.len() < 0x60 || chunk_dat.len() != 416 {
++            return format_err("the game's package isn't one made here");
++        }
++        Ok(Self {
++            content_id: String::from_utf8_lossy(&head[0x40..0x64]).into_owned(),
++            content: digests[0x20..0x40].try_into().expect("32 bytes"),
++            game: digests[0x40..0x60].try_into().expect("32 bytes"),
++            chunk_dat,
++        })
++    }
+ }
+ 
+ /// What [`write`] made.
+@@ -1734,6 +1794,7 @@ pub fn finish(
+     tree: &mut dyn SourceTree,
+     out: &mut File,
+     stash: &Stash,
++    base: Option<Base>,
+     commit: &mut dyn FnMut() -> Result<()>,
+     progress: &mut dyn FnMut(Step, u64, u64),
+     cancel: &AtomicBool,
+@@ -1741,6 +1802,7 @@ pub fn finish(
+     let options = Options {
+         time: Some(stash.time),
+         zlib_level: stash.zlib_level,
++        base,
+     };
+     let phase = Phase::Finish(stash, commit);
+     match write_phase(tree, out, &options, phase, progress, cancel)? {
+@@ -1751,14 +1813,14 @@ pub fn finish(
+ 
+ /// Why this tree can't become a PS4 package, in words; `None` when it can.
+ pub fn refusal(tree: &mut dyn SourceTree) -> Option<String> {
+-    match game_sfo(tree) {
++    match game_sfo(tree, false) {
+         Ok(_) => None,
+         Err(e) => Some(e.to_string()),
+     }
+ }
+ 
+ /// The game's `param.sfo`: its listed path and bytes, after checking it is a PS4 game's.
+-fn game_sfo(tree: &mut dyn SourceTree) -> Result<(String, Sfo)> {
++fn game_sfo(tree: &mut dyn SourceTree, update: bool) -> Result<(String, Sfo)> {
+     let Some(path) = tree
+         .files()
+         .iter()
+@@ -1775,6 +1837,12 @@ fn game_sfo(tree: &mut dyn SourceTree) -> Result<(String, Sfo)> {
+     let category = sfo.display("CATEGORY");
+     match category.as_str() {
+         // `gdo`, `gpo`: a PS2 Classic and its update.
++        "gp" | "gpo" if update => {}
++        _ if update => {
++            return format_err(format!(
++                "this isn't a PS4 update (its CATEGORY is {category:?}, not \"gp\")"
++            ))
++        }
+         "gd" | "gdo" => {}
+         "gp" | "gpo" => {
+             return format_err(format!(
+@@ -1968,6 +2036,7 @@ struct Header {
+     pfs_signed_digest: [u8; 32],
+     /// A licence alone (type AL): no image, and nothing said about one.
+     bare: bool,
++    update: bool,
+ }
+ 
+ impl Header {
+@@ -1978,7 +2047,8 @@ impl Header {
+         put_be32(h, 0x10, self.entry_count);
+         put_be16(h, 0x14, 6);
+         put_be16(h, 0x16, self.entry_count as u16);
+-        put_be32(h, 0x18, 0x2A80);
++        // Where the table is: an update's general digests before it are longer.
++        put_be32(h, 0x18, if self.update { 0x2AC0 } else { 0x2A80 });
+         put_be32(h, 0x1C, self.main_ent_data_size);
+         put_be64(h, 0x20, BODY_OFFSET);
+         put_be64(h, 0x28, self.body_size);
+@@ -1986,7 +2056,12 @@ impl Header {
+         put_be32(h, 0x70, DRM_PS4);
+         put_be32(h, 0x74, self.content_type);
+         // Unk_x8000000 | GD_AC
+-        put_be32(h, 0x78, if self.bare { 0x0800_0000 } else { 0x0A00_0000 });
++        let flags = match (self.bare, self.update) {
++            (true, _) => 0x0800_0000,
++            (_, true) => 0x6A00_0000, // and CUMULATIVE_PATCH
++            _ => 0x0A00_0000,
++        };
++        put_be32(h, 0x78, flags);
+         put_be32(h, 0x7C, self.promote_size);
+         put_be32(h, 0x80, 0x2016_1020);
+         put_be32(h, 0x84, 0x0173_8551);
+@@ -2278,9 +2353,13 @@ fn write_phase(
+         return format_err("a package made in two parts is a compressed one");
+     }
+     let passcode = DEFAULT_PASSCODE;
+-    let (sfo_path, mut sfo) = game_sfo(tree)?;
++    let update = options.base.as_ref();
++    let (sfo_path, mut sfo) = game_sfo(tree, update.is_some())?;
+     let content_id = sfo.display("CONTENT_ID");
+     let addon = sfo.display("CATEGORY") == "ac";
++    if update.is_some_and(|b| b.content_id != content_id) {
++        return format_err("the update is for another game than the package it is to go over");
++    }
+     let content_type = if addon {
+         CONTENT_TYPE_AC
+     } else {
+@@ -2394,6 +2473,7 @@ fn write_phase(
+         empty_dirs: Vec<String>,
+         /// An add-on reads as its image alone, so its trophy sets stay there.
+         addon: bool,
++        update: bool,
+         late: BTreeMap<String, u64>,
+     }
+     fn add(w: &mut Walk, node: &Node, dir: usize, rel: Option<&str>, path: &str) {
+@@ -2449,7 +2529,8 @@ fn write_phase(
+                     w.licence_info = Some((src.clone(), format!("{path}{name}")));
+                     continue;
+                 }
+-                if generated(name) {
++                // An update has the game's title, licence and chunk table.
++                if generated(name) || (w.update && name == "nptitle.dat") {
+                     continue;
+                 }
+                 if let Some(id) = entry_id_for_name(name) {
+@@ -2459,7 +2540,10 @@ fn write_phase(
+             }
+             if let Some(rel) = rel.filter(|_| !w.addon) {
+                 let name = format!("{rel}{name}");
+-                if let Some(id) = trophy_entry(&name) {
++                let changes = |id: &u32| w.update && (0x1260..0x1280).contains(id);
++                if let Some(id) =
++                    trophy_entry(&name).or_else(|| entry_id_for_path(&name).filter(changes))
++                {
+                     w.entries.push((id, name, src.clone()));
+                     continue;
+                 }
+@@ -2484,6 +2568,7 @@ fn write_phase(
+         entries: Vec::new(),
+         empty_dirs: Vec::new(),
+         addon,
++        update: update.is_some(),
+         late: match &phase {
+             Phase::Whole => BTreeMap::new(),
+             Phase::Begin(late) => (*late).clone(),
+@@ -2513,6 +2598,7 @@ fn write_phase(
+     }
+     // A game needs a keystone; the one for the passcode when it has none.
+     let made_keystone = !addon
++        && update.is_none()
+         && !fs.dirs[sce_sys]
+             .files
+             .iter()
+@@ -2609,7 +2695,13 @@ fn write_phase(
+     // A game's only: an add-on has no PlayGo entries.
+     const K_CHUNK_DAT: usize = 6;
+     const K_CHUNK_SHA: usize = 7;
+-    let k_sfo = if addon { 8 } else { 11 };
++    let k_sfo = if addon {
++        8
++    } else if update.is_some() {
++        9
++    } else {
++        11
++    };
+     let mut entries = vec![
+         Entry::new(0x10, None, entry_keys(&content_id, passcode)),
+         Entry::new(0x20, None, mt_wrap(&keys::PS4_FAKE_MODULUS, &ekpfs)),
+@@ -2629,12 +2721,21 @@ fn write_phase(
+             ),
+         ]);
+     }
++    if update.is_none() {
++        entries.extend([
++            Entry::new(0x400, None, licence),
++            Entry::new(0x401, None, licence_info),
++        ]);
++    }
+     entries.extend([
+-        Entry::new(0x400, None, licence),
+-        Entry::new(0x401, None, licence_info),
+         Entry::new(0x1000, Some("param.sfo"), Vec::new()),
+         Entry::new(0x409, None, vec![0u8; 0x2000]),
+     ]);
++    if let Some(base) = update {
++        entries[K_GENERAL].data = vec![0u8; 0x1C0];
++        let table = base.chunk_dat.clone();
++        entries.push(Entry::new(0x1008, Some("app/playgo-chunk.dat"), table));
++    }
+     for (id, name, data) in file_entries {
+         entries.push(Entry::new(id, Some(&name), data));
+     }
+@@ -2675,6 +2776,7 @@ fn write_phase(
+     let mut header = Header {
+         content_id: content_id.clone(),
+         content_type,
++        update: update.is_some(),
+         ..Header::default()
+     };
+     let mut sfo_out;
+@@ -2775,7 +2877,8 @@ fn write_phase(
+             let body = offset - BODY_OFFSET;
+             header.entry_count = count as u32;
+             header.body_size = align(BODY_OFFSET + body, 0x80000) - BODY_OFFSET;
+-            header.main_ent_data_size = (2048 + 256 + 0x180 + count * 32 + count * 32) as u32;
++            header.main_ent_data_size =
++                (2048 + 256 + entries[K_GENERAL].data.len() + count * 32 + count * 32) as u32;
+             header.pfs_offset = BODY_OFFSET + header.body_size;
+             header.pfs_size = pfs_size;
+             header.package_size = header.body_size + BODY_OFFSET + pfs_size;
+@@ -3020,6 +3123,12 @@ fn write_phase(
+         g[0x60..0x80].copy_from_slice(&head);
+         g[0xA0..0xC0].copy_from_slice(&major_digest);
+         g[0xC0..0xE0].copy_from_slice(&param_digest);
++        if let Some(base) = update {
++            put_be16(g, 2, 0x101);
++            put_be32(g, 0x1C, 0x2 | 0x4 | 0x8 | 0x20 | 0x40 | 0x400 | 0x1000);
++            g[0x140..0x160].copy_from_slice(&base.content);
++            g[0x180..0x1A0].copy_from_slice(&base.game);
++        }
+     }
+     let body = seal(&mut entries, &mut header, &content_id, passcode)?;
+     write_at(out, 0, &body)?;
+@@ -3069,7 +3178,11 @@ fn write_phase(
+     }
+     empty_dirs.sort();
+     Ok(Made::Package(Written {
+-        kind: if addon { Ps4Kind::Addon } else { Ps4Kind::Game },
++        kind: match (addon, update) {
++            (true, _) => Ps4Kind::Addon,
++            (_, Some(_)) => Ps4Kind::Patch,
++            _ => Ps4Kind::Game,
++        },
+         content_id,
+         title,
+         title_id,
+@@ -3430,6 +3543,7 @@ mod tests {
+         let options = Options {
+             time: Some(1_700_000_000),
+             zlib_level,
++            base: None,
+         };
+         let cancel = AtomicBool::new(false);
+         let written = write(
+@@ -3573,6 +3687,7 @@ mod tests {
+         let options = Options {
+             time: Some(1_700_000_000),
+             zlib_level: 6,
++            base: None,
+         };
+         let path = d.join("game.pkg");
+         let file = |new: bool| {
+@@ -3603,6 +3718,7 @@ mod tests {
+             &mut locked(true),
+             &mut file(false),
+             &stash,
++            None,
+             &mut stop,
+             &mut quiet,
+             &cancel,
+@@ -3621,6 +3737,7 @@ mod tests {
+             &mut other,
+             &mut file(false),
+             &stash,
++            None,
+             &mut go,
+             &mut quiet,
+             &cancel
+@@ -3638,6 +3755,7 @@ mod tests {
+             &mut large,
+             &mut file(false),
+             &stash,
++            None,
+             &mut go,
+             &mut quiet,
+             &cancel
+@@ -3653,6 +3771,7 @@ mod tests {
+             &mut locked(true),
+             &mut file(false),
+             &stash,
++            None,
+             &mut commit,
+             &mut quiet,
+             &cancel,
+@@ -3694,6 +3813,7 @@ mod tests {
+         let options = Options {
+             time: Some(1_700_000_000),
+             zlib_level: 6,
++            base: None,
+         };
+         let longest = std::cell::Cell::new(0);
+         let cancel = AtomicBool::new(false);
+@@ -3717,6 +3837,110 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&d);
+     }
+ 
++    /// An update made for the package beside it: what it says of that one, and what it lacks.
++    #[test]
++    fn ps4_update_package_names_its_game() {
++        let d = dir("update");
++        let (game_pkg, _) = build(&d, 6);
++        let up = d.join("up");
++        let sfo = |category: &str, id: &str| {
++            param_sfo(&[
++                ("APP_VER", SfoField::Text("01.02", 8)),
++                ("CATEGORY", SfoField::Text(category, 4)),
++                ("CONTENT_ID", SfoField::Text(id, 48)),
++                ("TITLE", SfoField::Text("Test Game", 128)),
++                ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
++            ])
++            .unwrap()
++        };
++        let id = "UP0000-CUSA01234_00-TESTGAME00000000";
++        for (rel, bytes) in [
++            ("sce_sys/param.sfo", sfo("gp", id)),
++            ("sce_sys/npbind.dat", vec![1; 532]),
++            ("sce_sys/nptitle.dat", vec![2; 160]),
++            (
++                "sce_sys/changeinfo/changeinfo.xml",
++                b"<changeinfo/>".to_vec(),
++            ),
++            ("sce_sys/trophy/trophy00.trp", b"more trophies".to_vec()),
++            ("eboot.bin", vec![3; 100_000]),
++        ] {
++            let path = up.join(rel);
++            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++            std::fs::write(path, bytes).unwrap();
++        }
++        let base = Base::read(&game_pkg).unwrap();
++        assert_eq!(base.content_id, id);
++        let path = d.join("update.pkg");
++        let make = |base: Option<Base>| {
++            let mut out = std::fs::OpenOptions::new()
++                .read(true)
++                .write(true)
++                .create(true)
++                .truncate(true)
++                .open(&path)
++                .unwrap();
++            let options = Options {
++                time: Some(1_700_000_000),
++                zlib_level: 6,
++                base,
++            };
++            let mut tree = crate::source::open(&up).unwrap();
++            write(
++                tree.as_mut(),
++                &mut out,
++                &options,
++                &mut |_, _, _| {},
++                &AtomicBool::new(false),
++            )
++        };
++        assert!(make(None).is_err());
++        let written = make(Some(base)).unwrap();
++        assert_eq!(written.kind, Ps4Kind::Patch);
++        read_back(&path, &written, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
++        assert!(!written
++            .files
++            .iter()
++            .any(|f| f.path.contains("licen") || f.path.contains("nptitle")));
++
++        let (game, update) = (
++            std::fs::read(&game_pkg).unwrap(),
++            std::fs::read(&path).unwrap(),
++        );
++        let be = |p: &[u8], at: usize| u32::from_be_bytes(p[at..at + 4].try_into().unwrap());
++        let entry = |p: &[u8], id: u32| -> Option<Vec<u8>> {
++            let (n, t) = (be(p, 0x10) as usize, be(p, 0x18) as usize);
++            let r = (0..n).map(|i| t + i * 32).find(|r| be(p, *r) == id)?;
++            let at = be(p, r + 16) as usize;
++            Some(p[at..at + be(p, r + 20) as usize].to_vec())
++        };
++        assert_eq!((be(&update, 0x74), be(&update, 0x78)), (0x1A, 0x6A00_0000));
++        let (of, its) = (entry(&game, 0x80).unwrap(), entry(&update, 0x80).unwrap());
++        assert_eq!((of.len(), its.len()), (0x180, 0x1C0));
++        assert_eq!(&its[..4], &[0xD2, 0x56, 1, 1]);
++        assert_eq!(be(&its, 0x1C) & 0x1400, 0x1400);
++        assert_eq!(
++            (&its[0x140..0x160], &its[0x180..0x1A0]),
++            (&of[0x20..0x40], &of[0x40..0x60])
++        );
++        assert_eq!(entry(&update, 0x1008), entry(&game, 0x1001));
++        for (id, there) in [
++            (0x400, false),
++            (0x402, false),
++            (0x403, true),
++            (0x1260, true),
++            (0x1400, true),
++        ] {
++            assert_eq!(entry(&update, id).is_some(), there, "{id:#x}");
++        }
++        // Not for a game, nor for another game's package.
++        std::fs::write(up.join("sce_sys/param.sfo"), sfo("gd", id)).unwrap();
++        assert!(make(Some(Base::later(id))).is_err());
++        std::fs::write(up.join("sce_sys/param.sfo"), sfo("gp", id)).unwrap();
++        assert!(make(Some(Base::later("UP0000-CUSA09999_00-TESTGAME00000000"))).is_err());
++        let _ = std::fs::remove_dir_all(&d);
++    }
++
+     /// The container's trophy entries, `(id, name, bytes)`, read without our reader.
+     fn trophy_entries(pkg: &[u8]) -> Vec<(u32, String, Vec<u8>)> {
+         let be = |at: usize| u32::from_be_bytes(pkg[at..at + 4].try_into().unwrap()) as usize;
+@@ -3789,6 +4013,7 @@ mod tests {
+         let options = Options {
+             time: Some(1_700_000_000),
+             zlib_level: 0,
++            base: None,
+         };
+         write(
+             tree.as_mut(),

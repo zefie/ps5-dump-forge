@@ -383,6 +383,8 @@ pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static st
         || req.remove_backport
         || req.restore_metadata
         || req.strip_dlc_emu
+        || req.playgo_languages.is_some()
+        || req.keep_data
         || req.entitlement_key.is_some()
         || !req.dlc.is_empty()
         || req.pack_profile.is_some()
@@ -426,6 +428,22 @@ pub(crate) fn package_check(
     )
 }
 
+/// About the package's size, `stored` (every block stored) at most: from a `.pkg`, what it takes now (an update's
+/// beside it), as Sony's tools compress the same way; else by sampling the files. A guess: the writer may need more.
+fn expected_size(req: &ConvertRequest, tree: &mut dyn SourceTree, stored: u64) -> u64 {
+    let level = zlib_level(req.kraken_level);
+    if level == 0 {
+        return stored;
+    }
+    let packages: Option<u64> = std::iter::once(&req.source)
+        .chain(&req.patch_base)
+        .map(|p| is_ps4_pkg(p).then(|| crate::net::open_pkg_file(p).ok().map(|(_, len)| len))?)
+        .sum();
+    packages
+        .or_else(|| crate::estimate::zlib_size(tree, level).ok())
+        .map_or(stored, |n| n.min(stored))
+}
+
 /// A PS4 game (or a merged one) or an add-on's folder written as a PS4 fake package, read back and compared;
 /// `in_place` (Edit's rebuild) puts it over the source once it verifies.
 pub(crate) fn package(
@@ -450,11 +468,24 @@ pub(crate) fn package(
     ctx.progress("check", 1, 1);
     let (checks, size, room) = package_check(kind, &req.source, tree.as_mut());
     findings.extend(checks);
+    // An edited package may hold files its source never had: asked for as if stored.
+    let need = match in_place || !findings.is_empty() {
+        true => room,
+        false => crate::package::room(expected_size(req, tree.as_mut(), size)).min(room),
+    };
     let dir = out.parent().expect("output_path gives a parent");
     // U7: so a probe that fails because the drive went away says so.
     #[cfg(target_os = "freebsd")]
     ctx.watch(dir);
-    let checked = preflight::destination(dir, room, size, ctx.cancel);
+    let checked = preflight::destination(dir, need, size, ctx.cancel);
+    if checked.free.is_some_and(|free| need <= free && free < room) {
+        ctx.log(format!(
+            "about {} MiB needed if the game compresses as expected, {} MiB if not at all: \
+             the drive may fill up",
+            need >> 20,
+            room >> 20
+        ));
+    }
     for note in checked.notes {
         ctx.log(note);
     }
@@ -566,6 +597,35 @@ mod tests {
     use crate::convert::open_source;
 
     const CONTENT_ID: &str = "UP0000-CUSA01234_00-TESTGAME00000000";
+
+    #[test]
+    fn expected_size_is_the_package_s_or_sampled() {
+        let dir = std::env::temp_dir().join(format!("ps4-expected-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("game");
+        game(
+            &src,
+            "01.00",
+            "gd",
+            &[("eboot.bin", vec![0; 100]), ("data.bin", vec![7; 8 << 20])],
+        );
+        let pkg = dir.join("game.pkg");
+        std::fs::write(&pkg, [&b"\x7FCNT"[..], &[0; 4996]].concat()).unwrap();
+        let mut tree = open_source(&src, Kind::Folder, &AtomicBool::new(false)).unwrap();
+        let mut size = |req: &ConvertRequest| expected_size(req, tree.as_mut(), 9 << 20);
+        let sampled = size(&request(&src, "pkg", &dir.join("out.pkg")));
+        assert!((1..1 << 20).contains(&sampled), "{sampled}");
+        let mut req = request(&pkg, "pkg", &dir.join("out.pkg"));
+        assert_eq!(size(&req), 5000);
+        // A merge needs both; one that isn't a package: sampled.
+        req.patch_base = Some(pkg.clone());
+        assert_eq!(size(&req), 10_000);
+        req.patch_base = Some(src.clone());
+        assert_eq!(size(&req), sampled);
+        req.kraken_level = KrakenLevel::Stored;
+        assert_eq!(size(&req), 9 << 20);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn put(root: &Path, rel: &str, bytes: &[u8]) {
         let path = root.join(rel);

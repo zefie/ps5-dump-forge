@@ -85,6 +85,17 @@ pub fn pack_estimate(
     })
 }
 
+/// About what every file of `tree` takes as a PS4 package's image at zlib `level`, by sampling.
+pub(crate) fn zlib_size(tree: &mut dyn SourceTree, level: u32) -> anyhow::Result<u64> {
+    let files: Vec<SourceFile> = (tree.files().iter())
+        .filter(|f| f.size > 0)
+        .cloned()
+        .collect();
+    // Its own flag: the sampler sets it to cut a read past its deadline.
+    let cancel = AtomicBool::new(false);
+    Ok(sample(tree, &files, Encoder::Zlib(level), &cancel)?.0)
+}
+
 /// The source as a job reads it (a patch refused, packs decoded when the job would).
 fn open(
     source: &Path,

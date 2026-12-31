@@ -80,6 +80,8 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         patch_rebuild: false,
         whole_game: false,
         strip_dlc_emu: false,
+        playgo_languages: None,
+        keep_data: false,
         entitlement_key: None,
         dlc_beside: false,
         dlc_names: Vec::new(),
@@ -469,7 +471,8 @@ fn folder_to_pkg_verifies_and_publishes() {
         found.content_id.as_deref(),
         Some("UP0000-PPSA01234_00-TESTTESTTESTTEST")
     );
-    assert_eq!(found.files.len(), 7);
+    // The game's seven, and what the package says of chunks and languages.
+    assert_eq!(found.files.len(), 9);
     assert_eq!(found.empty_dirs, ["data/empty"]);
     assert!(found.details.iter().any(|d| d.starts_with("FIH: debug")));
     assert!(found.details.len() > 1, "{:?}", found.details);
@@ -1943,6 +1946,78 @@ fn an_edit_refuses_what_it_cannot_edit_in_place() {
     }
 }
 
+/// A rebuilt `.pkg` keeps the chunks its game may ask about, and `keep_data` its compressed image.
+#[test]
+fn a_package_is_rebuilt_around_its_data() {
+    let root = dir("keep-data");
+    let src = root.join("src");
+    game(&src);
+    let param = br#"{"titleId":"PPSA01234","contentId":"UP0000-PPSA01234_00-TESTTESTTESTTEST","contentVersion":"01.000.000"}"#;
+    write(&src, "sce_sys/param.json", param);
+    // The game asks about chunks 0 to 5, and its package lists three languages.
+    write(
+        &src,
+        "sce_sys/playgo-chunkdefs.xml",
+        br#"<chunks><chunk id="5"/></chunks>"#,
+    );
+    let scenario =
+        br#"{"chunkDefaultLanguage":"en-US","chunkSupportedLanguages":["en-US","fr-FR","pl-PL"]}"#;
+    write(&src, "sce_sys/playgo-scenario.json", scenario);
+    for i in 0..16 {
+        write(&src, &format!("data/n{i:02}.bin"), &noise(512 * 1024, i));
+    }
+    let old = root.join("old.pkg");
+    run(request(&src, Format::Pkg, &old)).1.unwrap();
+    // What only the first build knew.
+    let table = |pkg: &Path| -> (u16, Vec<String>) {
+        let mut p = ps5_dump_forge_fpkg::FpkgSource::open(pkg, None).unwrap();
+        let dat = p.read("sce_sys/playgo-chunk.dat").unwrap();
+        let json = p.read("sce_sys/playgo-scenario.json").unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let list = json["chunkSupportedLanguages"].as_array().unwrap();
+        (
+            u16::from_le_bytes([dat[10], dat[11]]),
+            list.iter().map(|l| l.as_str().unwrap().into()).collect(),
+        )
+    };
+    let (chunks, languages) = table(&old);
+    assert!(chunks >= 6, "{chunks}");
+    assert_eq!(languages, ["en-US", "fr-FR", "pl-PL"]);
+
+    let whole = root.join("whole.pkg");
+    run(request(&old, Format::Pkg, &whole)).1.unwrap();
+    assert_eq!(table(&whole), (chunks, languages));
+
+    let quick = root.join("quick.pkg");
+    let req = ConvertRequest {
+        keep_data: true,
+        playgo_languages: Some("en-US".into()),
+        full_verify: true,
+        ..request(&old, Format::Pkg, &quick)
+    };
+    let (events, result) = run(req.clone());
+    result.unwrap();
+    assert!(logged(&events, "compressed image is taken over"));
+    assert_eq!(table(&quick), (chunks, vec!["en-US".to_string()]));
+    let contents = |pkg: &Path| -> Vec<(String, Vec<u8>)> {
+        let mut p = ps5_dump_forge_fpkg::FpkgSource::open(pkg, None).unwrap();
+        let paths: Vec<String> = p.files().iter().map(|f| f.path.clone()).collect();
+        (paths.into_iter())
+            .filter(|p| !p.starts_with("sce_sys/playgo-"))
+            .map(|path| {
+                let bytes = p.read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect()
+    };
+    assert!(contents(&quick) == contents(&old));
+    // No update: the flags of a game, and its version.
+    let flags = |pkg: &Path| inspect(pkg).unwrap().patch;
+    assert_eq!((flags(&old), flags(&quick)), (false, false));
+    let stored = |p: &Path| std::fs::read(p).unwrap()[0x10000..0x400000].to_vec();
+    assert!(stored(&quick) == stored(&old), "the image is the old one's");
+}
+
 /// A folder over a base `.pkg` makes an update that applies to the base as base + folder.
 #[test]
 fn a_folder_over_its_base_makes_an_update_package() {
@@ -1990,6 +2065,8 @@ fn a_folder_over_its_base_makes_an_update_package() {
     let mut base_tree = ps5_dump_forge_fpkg::FpkgSource::open(&base, None).unwrap();
     let mut applied = ps5_dump_forge_fpkg::FpkgSource::open_patched(&out, &base, None).unwrap();
     let mut want: Vec<String> = base_tree.files().iter().map(|f| f.path.clone()).collect();
+    // The base's own tables: a patched package lists none.
+    want.retain(|p| !p.starts_with("sce_sys/playgo-"));
     want.push("subs/fa.srt".into());
     want.sort();
     let mut got: Vec<String> = applied.files().iter().map(|f| f.path.clone()).collect();

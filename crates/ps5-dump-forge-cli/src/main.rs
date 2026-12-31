@@ -24,6 +24,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--level 0..9] [--lz4-unpack | --lz4-pack]
                          [--lz4-level 0|3..12] [--keep-ampr-emu]
                          [--patch-base <base.pkg> [--patch-rebuild]] [--strip-dlc-emu]
+                         [--languages <en-US,fr-FR,...>] [--keep-data]
                          [--merge-update] [--whole-game] [--verify-sums]
                          [--entitlement-key <32 hex>]
        ps5-dump-forge convert <game> --to pkg --dlc <content id>... [-o <folder>]
@@ -35,6 +36,8 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--rename <from>:<to>]... [--mkdir <path>]... [--rebuild] [--check]
                          [--kraken fast|balanced|smallest|stored]
                          [--restore-metadata [--metadata-url <url|file>] [--original-runtime]]
+       ps5-dump-forge ps4-update <update folder> <game.pkg> [<output folder>]
+       ps5-dump-forge dlc-licence <content id> <title> [<output folder>]
        ps5-dump-forge serve [--port N] --root <dir> [--root <dir>]...
        ps5-dump-forge update [--install]
 
@@ -42,6 +45,12 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             holding one game folder (.zip, .7z, .rar; the first part of a multi-part set)
   convert   convert a source; progress is printed as JSON lines on stdout. An archive is
             read in place, with nothing unpacked to disk
+  ps4-update
+            make a PS4 update's own package, for the game's package it is given (one made here,
+            without the update merged in); it goes over that package only
+  dlc-licence
+            make the package of a PS4 DLC of yours that holds no files and only unlocks what its
+            game has, for a backup of that game (a DLC with files is converted from its folder)
   edit      change a game folder's or image's files without mounting it: --add copies a file or
             folder from this computer to a game path, --delete removes one, --rename moves one,
             --mkdir makes an empty one; --rebuild writes a new image beside the source instead
@@ -148,6 +157,12 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   -o, --output
             with edit --rebuild: write the new image to this file instead, the source kept as it is
   --kraken  with edit --rebuild of a .pkg: the compression level, as with convert
+  --languages
+            with --to pkg, a PS5 game: the only languages the console lists for it, for a dump
+            that lacks the other ones' files (default: those the game declares)
+  --keep-data
+            with --to pkg, from a PS5 game's .pkg: take its compressed data over as it is and make
+            only what goes around it anew, so nothing is compressed again (to try a change out)
   --strip-dlc-emu
             with --to pkg: leave the DLC emulator out of a game's package (dlc_emu.ini, its
             fakelib modules and the DLC folders); build the DLC with Workbench's DLC packages
@@ -186,6 +201,16 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 enum Cli {
+    Ps4Update {
+        update: PathBuf,
+        game: PathBuf,
+        dir: PathBuf,
+    },
+    DlcLicence {
+        id: String,
+        title: String,
+        dir: PathBuf,
+    },
     Inspect {
         path: PathBuf,
         json: bool,
@@ -223,6 +248,38 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     if command == "edit" {
         return parse_edit(args);
     }
+    if command == "ps4-update" {
+        let rest: Vec<PathBuf> = args.by_ref().map(PathBuf::from).collect();
+        return match &rest[..] {
+            [flag] if flag.as_os_str() == "-h" || flag.as_os_str() == "--help" => Ok(Cli::Help),
+            [update, game, dir @ ..] if dir.len() < 2 => Ok(Cli::Ps4Update {
+                update: update.clone(),
+                game: game.clone(),
+                dir: dir.first().cloned().unwrap_or_else(|| ".".into()),
+            }),
+            _ => Err("ps4-update takes <update folder> <game.pkg> [<output folder>]".into()),
+        };
+    }
+    if command == "dlc-licence" {
+        let usage = "dlc-licence takes <content id> <title> [<output folder>]";
+        let rest = (args.by_ref())
+            .map(|a| {
+                a.into_string()
+                    .map_err(|_| "an argument is not text".to_string())
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        return match &rest[..] {
+            [flag] if flag == "-h" || flag == "--help" => Ok(Cli::Help),
+            [id, title, dir @ ..] if dir.len() < 2 => Ok(Cli::DlcLicence {
+                id: id.clone(),
+                title: title.clone(),
+                dir: dir
+                    .first()
+                    .map_or_else(|| PathBuf::from("."), PathBuf::from),
+            }),
+            _ => Err(usage.into()),
+        };
+    }
     if command == "update" {
         let mut install = false;
         for arg in args {
@@ -253,6 +310,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut whole_game = false;
     let mut merge_update = false;
     let mut strip_dlc_emu = false;
+    let mut playgo_languages = None;
+    let mut keep_data = false;
     let mut entitlement_key = None;
     let mut password_stdin = false;
     while let Some(arg) = args.next() {
@@ -268,6 +327,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             "--verify-sums" => verify_sums = true,
             "--restore-metadata" => restore_metadata = true,
             "--strip-dlc-emu" => strip_dlc_emu = true,
+            "--keep-data" => keep_data = true,
+            "--languages" => playgo_languages = Some(text(value("--languages")?)?),
             "--entitlement-key" => entitlement_key = Some(text(value("--entitlement-key")?)?),
             "--patch-rebuild" => patch_rebuild = true,
             "--whole-game" => whole_game = true,
@@ -445,6 +506,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     patch_rebuild,
                     whole_game,
                     strip_dlc_emu,
+                    playgo_languages,
+                    keep_data,
                     entitlement_key,
                     dlc_beside: false,
                     dlc_names: Vec::new(),
@@ -626,6 +689,8 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         patch_rebuild: false,
         whole_game: false,
         strip_dlc_emu: false,
+        playgo_languages: None,
+        keep_data: false,
         entitlement_key: None,
         dlc_beside: false,
         dlc_names: Vec::new(),
@@ -836,6 +901,30 @@ fn main() -> ExitCode {
         }
         Cli::Serve { port, roots } => serve(port, roots),
         Cli::Update { install } => update(install),
+        Cli::Ps4Update { update, game, dir } => ps4_update(&update, &game, &dir),
+        Cli::DlcLicence { id, title, dir } => dlc_licence(&id, &title, &dir),
+    }
+}
+
+fn ps4_update(update: &Path, game: &Path, dir: &Path) -> ExitCode {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let quiet = &mut |_: &'static str, _: u64, _: u64| {};
+    match ps5_dump_forge_core::ps4_parts::update(update, game, dir, quiet, &cancel) {
+        Ok(made) => print_out(&format!("{}\n", made.path.display())),
+        Err(e) => {
+            eprintln!("ps5-dump-forge: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn dlc_licence(id: &str, title: &str, dir: &Path) -> ExitCode {
+    match ps5_dump_forge_core::ps4_parts::licence(id, title, dir) {
+        Ok(made) => print_out(&format!("{}\n", made.path.display())),
+        Err(e) => {
+            eprintln!("ps5-dump-forge: {e:#}");
+            ExitCode::FAILURE
+        }
     }
 }
 

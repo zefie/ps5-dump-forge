@@ -217,7 +217,23 @@ impl PatchBase {
             origin: [slot(0), slot(1)],
             cnt_extras: Arc::new(move |t| cnt_extras(&this, t)),
             rebuild,
+            same: false,
         }
+    }
+
+    /// For packaging the same game again around its stored image. Not one with the game's own
+    /// PlayGo layout: the chunks are in the order of that image, which a build works out anew.
+    pub fn again(self: &Arc<Self>) -> Result<DeltaBase> {
+        if self.content_flags & 0x0800_0000 != 0 {
+            return Err(err(
+                WRONG_BASE,
+                "the package has the game's own PlayGo layout, which has to be built whole",
+            ));
+        }
+        Ok(DeltaBase {
+            same: true,
+            ..self.delta(&self.version, HashSet::new(), false)
+        })
     }
 }
 

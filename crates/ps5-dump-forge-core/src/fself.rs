@@ -308,6 +308,15 @@ impl Signed {
     pub(crate) fn new(
         mut inner: Box<dyn SourceTree>,
     ) -> (Self, Vec<String>, Vec<(String, String)>) {
+        let paths = unsigned(inner.as_mut());
+        Self::of(inner, paths)
+    }
+
+    /// [`Self::new`] for the unsigned executables `paths`, whatever they are called.
+    pub(crate) fn of(
+        mut inner: Box<dyn SourceTree>,
+        paths: Vec<String>,
+    ) -> (Self, Vec<String>, Vec<(String, String)>) {
         let sizes: HashMap<String, u64> = inner
             .files()
             .iter()
@@ -315,7 +324,7 @@ impl Signed {
             .collect();
         let mut plans = HashMap::new();
         let mut refused = Vec::new();
-        for path in unsigned(inner.as_mut()) {
+        for path in paths {
             match plan(inner.as_mut(), &path, sizes[&path]) {
                 Ok(p) => {
                     plans.insert(path, p);

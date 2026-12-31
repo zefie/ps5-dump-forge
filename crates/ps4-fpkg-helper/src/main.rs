@@ -1,0 +1,174 @@
+//! ps5-app-dumper's helper for a PS4 package made while the game is dumped (core `ps4_parts`). The
+//! dumper sends it to elfldr, which starts it without arguments and passes its output on, so they
+//! come from a file, one a line:
+//!
+//! ```text
+//! begin  <part> <state> <game image> <game folder> [<update image> <update folder>]
+//! finish <part> <state> <output folder> <game folder> [<update folder>]
+//! begin-update  <part> <state> <update image> <update folder>
+//! finish-update <part> <state> <output folder> <update folder> <the game's package>
+//! addon  <part> <output folder> <mounted DLC> <folder with its sce_sys>
+//! owned  <output folder> <entitlement4.db> <title id>
+//! ```
+//!
+//! `owned` makes the packages of the title's DLC that hold no files, as far as the console's
+//! account has them; the size it answers is how many.
+//!
+//! ```text
+//! ```
+//!
+//! Each line of output starts with `P` (done, total, what is done), `L` (for the log), `OK` (the
+//! package's size and path) or `ERR` (why not). It stops when the cancel file appears.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use ps5_dump_forge_core::ps4_parts::{Half, addon, begin, begin_update, finish, licence};
+
+/// ps5-app-dumper's `GPUDEC_WORK`.
+const WORK: &str = "/data/ps5-app-dumper-work";
+
+fn say(line: std::fmt::Arguments) {
+    let mut out = std::io::stdout().lock();
+    // One line each, whatever is in an error or a name.
+    let line = line.to_string().replace(['\n', '\r'], " ");
+    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+}
+
+fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
+    let mut last: Option<(Instant, &'static str)> = None;
+    let mut progress = |what: &'static str, done: u64, of: u64| {
+        let due = last.is_none_or(|(t, w)| w != what || t.elapsed() > Duration::from_millis(500));
+        if due || done == of {
+            last = Some((Instant::now(), what));
+            say(format_args!("P {done} {of} {what}"));
+        }
+    };
+    let half = |a: &[String]| Half {
+        image: a[0].clone().into(),
+        loose: a[1].clone().into(),
+    };
+    if let [cmd, part, dir, mount, loose] = args
+        && cmd == "addon"
+    {
+        let made = addon(
+            Path::new(mount),
+            Path::new(loose),
+            Path::new(part),
+            Path::new(dir),
+            &mut progress,
+            cancel,
+        )?;
+        return Ok(format!("{} {}", made.size, made.path.display()));
+    }
+    if let [cmd, dir, db, title_id] = args
+        && cmd == "owned"
+    {
+        let owned = ps5_dump_forge_core::entitlements::licences(Path::new(db), title_id)?;
+        for l in &owned {
+            let old = Path::new(dir).join(format!("{}.pkg", l.content_id));
+            if old.exists() {
+                std::fs::remove_file(old)?;
+            }
+            licence(&l.content_id, &l.name, Path::new(dir))?;
+            say(format_args!(
+                "L DLC without files: {} ({})",
+                l.name, l.content_id
+            ));
+        }
+        return Ok(format!("{} {dir}", owned.len()));
+    }
+    let (part, state) = match args {
+        [_, part, state, ..] => (Path::new(part), Path::new(state)),
+        _ => bail!("too few arguments"),
+    };
+    match (args[0].as_str(), &args[3..]) {
+        ("begin", rest) if matches!(rest.len(), 2 | 4) => {
+            let update = (rest.len() == 4).then(|| half(&rest[2..]));
+            begin(
+                &half(rest),
+                update.as_ref(),
+                part,
+                state,
+                &mut |done, of| progress("Packing the game", done, of),
+                cancel,
+            )?;
+            let size = std::fs::metadata(part)?.len();
+            Ok(format!("{size} {}", part.display()))
+        }
+        ("begin-update", rest) if rest.len() == 2 => {
+            begin_update(
+                &half(rest),
+                part,
+                state,
+                &mut |done, of| progress("Packing the update", done, of),
+                cancel,
+            )?;
+            let size = std::fs::metadata(part)?.len();
+            Ok(format!("{size} {}", part.display()))
+        }
+        ("finish-update", [dir, update, base]) => {
+            let made = finish(
+                Path::new(update),
+                None,
+                part,
+                state,
+                Path::new(dir),
+                Some(Path::new(base)),
+                &mut |line| say(format_args!("L {line}")),
+                &mut progress,
+                cancel,
+            )?;
+            Ok(format!("{} {}", made.size, made.path.display()))
+        }
+        ("finish", [dir, game, update @ ..]) if update.len() < 2 => {
+            let made = finish(
+                Path::new(game),
+                update.first().map(Path::new),
+                part,
+                state,
+                Path::new(dir),
+                None,
+                &mut |line| say(format_args!("L {line}")),
+                &mut progress,
+                cancel,
+            )?;
+            Ok(format!("{} {}", made.size, made.path.display()))
+        }
+        _ => bail!("unknown arguments"),
+    }
+}
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let work = std::env::var_os("FPKG_WORK").map_or_else(|| PathBuf::from(WORK), PathBuf::from);
+    let result = (|| {
+        if args.is_empty() {
+            let file = work.join("fpkg-args");
+            let text =
+                std::fs::read_to_string(&file).with_context(|| file.display().to_string())?;
+            std::fs::remove_file(&file)?;
+            args = text.lines().map(str::to_string).collect();
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (flag, file) = (cancel.clone(), work.join("fpkg-cancel"));
+        std::thread::spawn(move || {
+            while !file.exists() {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            flag.store(true, Ordering::Relaxed);
+        });
+        run(&args, &cancel)
+    })();
+    match result {
+        Ok(line) => say(format_args!("OK {line}")),
+        Err(e) => {
+            say(format_args!("ERR {e:#}"));
+            std::process::exit(1);
+        }
+    }
+}

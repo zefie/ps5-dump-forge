@@ -1,0 +1,73 @@
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index ffe8fa49a9c29638384c6d694955a4c4082efcfd..b6ad8d97fea67a5df2eebff2dd4e4d53a6a9da2c 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -43,7 +43,8 @@
+ //! bytes of signature per 64 KiB), never with the game's size. Each file's SHA-256 is taken on
+ //! the way, so [`read_back`] can compare the finished package with what went in.
+ //! Compressed, the blocks are first written past where the data will start, then copied down
+-//! signed and encrypted once the image's size is known: the file never outgrows a stored one.
++//! signed and encrypted once the image's size is known: the file grows with what is written, to
++//! about the finished package's size, and never outgrows a stored one.
+ 
+ use std::cmp::Ordering;
+ use std::collections::{BTreeMap, HashMap};
+@@ -2480,8 +2481,8 @@ pub fn write(
+         let data_at = header.pfs_offset + outer.file_start[0] * BS + pfsc.len() as u64;
+         match image.stash {
+             _ if options.zlib_level == 0 => {}
++            // No `set_len`: the drive would hold room for every block stored until the end.
+             None => {
+-                out.set_len(header.package_size)?;
+                 let len = compress(
+                     &mut image,
+                     out,
+@@ -3153,6 +3154,48 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&d);
+     }
+ 
++    /// The file on the drive while it is written, at its longest.
++    #[test]
++    fn ps4_zlib_package_grows_as_it_is_written() {
++        let d = dir("grow");
++        let src = d.join("src");
++        game(&src);
++        // Several batches of blocks that compress well.
++        std::fs::write(src.join("data/big.bin"), vec![7u8; 64 << 20]).unwrap();
++        let mut tree = crate::source::open(&src).unwrap();
++        let path = d.join("game.pkg");
++        let mut out = std::fs::OpenOptions::new()
++            .read(true)
++            .write(true)
++            .create_new(true)
++            .open(&path)
++            .unwrap();
++        let options = Options {
++            time: Some(1_700_000_000),
++            zlib_level: 6,
++        };
++        let longest = std::cell::Cell::new(0);
++        let cancel = AtomicBool::new(false);
++        let written = write(
++            tree.as_mut(),
++            &mut out,
++            &options,
++            &mut |_, _, _| longest.set(longest.get().max(std::fs::metadata(&path).unwrap().len())),
++            &cancel,
++        )
++        .unwrap();
++        drop(out);
++        assert!(written.size < 8 << 20, "{}", written.size);
++        assert!(
++            longest.get() <= written.size + (2 << 20),
++            "{} for {}",
++            longest.get(),
++            written.size
++        );
++        read_back(&path, &written, &mut |_, _| {}, &cancel).unwrap();
++        let _ = std::fs::remove_dir_all(&d);
++    }
++
+     /// The container's trophy entries, `(id, name, bytes)`, read without our reader.
+     fn trophy_entries(pkg: &[u8]) -> Vec<(u32, String, Vec<u8>)> {
+         let be = |at: usize| u32::from_be_bytes(pkg[at..at + 4].try_into().unwrap()) as usize;

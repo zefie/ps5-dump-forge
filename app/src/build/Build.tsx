@@ -454,9 +454,13 @@ export function Build(props: {
   // An unpack's decoded size is known only from the estimate: until then (or if it fails) no figure.
   // Packs are sized as stored raw (core measures them first; a sample can't promise they fit).
   const data = est ? est.logical_bytes : want?.unpack ? undefined : ins?.total_bytes;
-  const needed = ins && data !== undefined ? neededBytes(fmt, inner, Math.max(0, data - left) + (merge.info?.total_bytes ?? 0), slack, entries, derived.packKind) : null;
+  const worst = ins && data !== undefined ? neededBytes(fmt, inner, Math.max(0, data - left) + (merge.info?.total_bytes ?? 0), slack, entries, derived.packKind) : null;
+  // A PS4 package grows as it is written: core asks for its size now (.pkg to .pkg), else the estimate.
+  const ps4Pkg = fmt === "pkg" && !!ins?.ps4_kind && !stored;
+  const ps4Size = ps4Pkg ? (same ? ins?.file_bytes : est?.estimated_bytes) : undefined;
+  const needed = worst !== null && ps4Size != null ? Math.min(worst, (ps4Size + (merge.info?.total_bytes ?? 0)) * 1.01 + 64 * MIB) : worst;
   // The panel shows a compressed size but core checks room for the uncompressed one.
-  const raw = !!est && est.estimated_bytes < est.logical_bytes * 0.95 && (!!derived.packKind || fmt === "pkg" || fmt === "ffpfsc");
+  const raw = !!est && est.estimated_bytes < est.logical_bytes * 0.95 && !ps4Pkg && (!!derived.packKind || fmt === "pkg" || fmt === "ffpfsc");
 
   const held = useQueueHeld();
   const queue = held || props.jobs.some(heavy);

@@ -342,6 +342,7 @@ fn build_request(
     request.imports_ampr = Some(imports_ampr);
     request.delta = delta;
     // Validated in preflight.
+    request.language = req.playgo_languages.clone();
     request.entitlement_key = req.entitlement_key.as_deref().and_then(entitlement_key);
     request.level = match req.kraken_level {
         KrakenLevel::Fast => Level::Fast,
@@ -405,6 +406,11 @@ pub(crate) fn run(
     }
     ctx.progress("preflight", 1, 1);
 
+    if req.playgo_languages.is_none()
+        && let Some(hint) = crate::languages::missing_voices(tree.as_mut())
+    {
+        ctx.log(hint);
+    }
     let dir = out.parent().expect("output_path gives a parent");
     let request = build_request(req, dir, imports_ampr, delta);
     let stage = Cell::new(Stage::Check.id());

@@ -47,9 +47,11 @@ mod package;
 mod patch_build;
 mod portable;
 pub use portable::running_appimage;
+pub mod entitlements;
 mod prefetch;
 mod preflight;
 mod ps4;
+pub mod ps4_parts;
 pub mod remote;
 mod scan;
 mod sdk;
@@ -319,6 +321,14 @@ pub struct ConvertRequest {
     /// the folders of the DLC `dlc::package` packages).
     #[serde(default)]
     pub strip_dlc_emu: bool,
+    /// For an FPKG of a PS5 game: the only languages it lists on the console (`en-US,fr-FR`), for a
+    /// dump without the other ones' files. Unset, those the game declares.
+    #[serde(default)]
+    pub playgo_languages: Option<String>,
+    /// For an FPKG from a PS5 game's own `.pkg`: its compressed data is taken over as it is and only
+    /// what goes around it is made anew, in minutes. The level is the one it has.
+    #[serde(default)]
+    pub keep_data: bool,
     /// For an FPKG of additional content: its entitlement key, 32 hex digits, written into the
     /// licence.
     #[serde(default)]

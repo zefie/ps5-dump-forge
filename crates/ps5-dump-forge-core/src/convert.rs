@@ -799,6 +799,29 @@ fn strip_dlc_refusal(req: &ConvertRequest) -> Option<&'static str> {
         ))
 }
 
+/// Why `keep_data` can't go with this request.
+fn keep_data_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let pkg = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pkg"));
+    let other = other_modes(req)
+        || req.strip_dlc_emu
+        || req.remove_backport
+        || !req.leave_out.is_empty()
+        || crate::remote::is_remote(&req.source);
+    (req.keep_data && (other || req.format != Format::Pkg || !pkg(&req.source)))
+        .then_some("keep_data: only from a PS5 game's .pkg on this device to a .pkg, without another change to its files")
+}
+
+/// Why `playgo_languages` can't go with this request.
+fn playgo_languages_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let codes = req.playgo_languages.as_deref()?;
+    if req.format != Format::Pkg || other_modes(req) {
+        return Some("playgo_languages: only for an FPKG of a game");
+    }
+    ps5upload_fpkg::cnt_write::chosen_languages(codes)
+        .is_none()
+        .then_some("playgo_languages: takes codes like en-US,fr-FR,es-ES,pt-BR,pl-PL,de-DE,ja-JP")
+}
+
 /// Why `verify_sums` can't go with this request.
 fn sums_refusal(req: &ConvertRequest) -> Option<&'static str> {
     let folders = !req.dlc.is_empty() && req.dlc_beside;
@@ -850,6 +873,8 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
         .or_else(|| crate::patch_build::refusal(req, make_patch))
         .or_else(|| patch_base_refusal(req, make_patch))
         .or_else(|| strip_dlc_refusal(req))
+        .or_else(|| playgo_languages_refusal(req))
+        .or_else(|| keep_data_refusal(req))
         .or_else(|| entitlement_refusal(req))
         .or_else(|| sums_refusal(req))
     {
@@ -1319,8 +1344,22 @@ pub(crate) fn build(
         findings.extend(preflight::output(&req.source, &out, req.format));
     }
     if req.format == Format::Pkg {
+        let base = match req.keep_data {
+            true => {
+                let base = ps5_dump_forge_fpkg::lih_write::PatchBase::open(&req.source)
+                    .and_then(|b| std::sync::Arc::new(b).again());
+                match base {
+                    Ok(base) => Some(std::sync::Arc::new(base)),
+                    Err(e) => return Err(preflight_failed(vec![format!("keep_data: {e}")])),
+                }
+            }
+            false => None,
+        };
+        if base.is_some() {
+            ctx.log("keep data: the package's compressed image is taken over as it is");
+        }
         return crate::package::run(
-            req, ctx, source, &info, findings, &out, &stamp, in_place, None,
+            req, ctx, source, &info, findings, &out, &stamp, in_place, base,
         );
     }
     if !matches!(req.format, Format::Folder | Format::Lz4) {
@@ -2562,6 +2601,29 @@ fn ufs2_geometry<R: Read + Seek>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_data_is_for_a_package_as_it_is() {
+        let req = |more: serde_json::Value| -> ConvertRequest {
+            let mut v = serde_json::json!({
+                "source": "a.pkg", "format": "pkg", "output": "b.pkg", "keep_data": true
+            });
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            serde_json::from_value(v).unwrap()
+        };
+        let refused = |more| keep_data_refusal(&req(more)).is_some();
+        assert!(!refused(serde_json::json!({"playgo_languages": "en-US"})));
+        for more in [
+            serde_json::json!({"source": "folder"}),
+            serde_json::json!({"format": "exfat"}),
+            serde_json::json!({"leave_out": ["data/a.bin"]}),
+            serde_json::json!({"remove_backport": true}),
+        ] {
+            assert!(refused(more.clone()), "{more}");
+        }
+    }
 
     #[test]
     fn a_changed_image_source_is_caught() {

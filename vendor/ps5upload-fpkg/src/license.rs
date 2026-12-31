@@ -55,6 +55,16 @@ pub fn ps4_license_ac(content_id: &str, key: [u8; 16]) -> (Vec<u8>, Vec<u8>) {
     )
 }
 
+/// The same of one without files (`pkg_ps4_ac_nodata`).
+pub fn ps4_license_al(content_id: &str) -> (Vec<u8>, Vec<u8>) {
+    let mut info = license_info_for(content_id, 0x1C);
+    info[64..68].copy_from_slice(&1u32.to_be_bytes());
+    (
+        dat(content_id, 0xF, 0x1C, Some([0; 16])).to_vec(),
+        info.to_vec(),
+    )
+}
+
 /// The additional-content licence LibProsperoPkg writes: type 33, `d[86..88]` 0, `key` in the secret.
 pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
     dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))

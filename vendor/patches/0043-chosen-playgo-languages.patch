@@ -1,0 +1,194 @@
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 9954578a308f4fec81becff2f4abbecce278c327..8f17ba7d36dee16405b259047f3663c088757ba6 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -68,7 +68,7 @@ pub struct BuildRequest {
+     /// How hard the Kraken encoder works: `PS5UPLOAD_FPKG_LEVEL` (`fast`, `balanced`,
+     /// `smallest`, or `stored` for no compression) overrides the default, Balanced.
+     pub level: crate::kraken::Level,
+-    /// Narrows the package's PlayGo languages to this one (`fr-FR`, …), or widens them to all
++    /// Narrows the package's PlayGo languages to this one (`fr-FR`, …) or these (`en-US,fr-FR`), or widens them to all
+     /// 31 (`all`, [`cnt_write::ALL_LANGUAGES`]). Absent, the package declares the game's own
+     /// languages and no others ([`cnt_write::game_languages`]): only its default language when
+     /// the game names none.
+@@ -1164,9 +1164,14 @@ fn prepare_with(
+     let own_layout =
+         crate::playgo::OwnLayout::read(&own_chunks, &own_hashes, &own_ficm, &own_scenario)
+             .and_then(|own| {
+-                let Some(own) = own else {
++                let Some(mut own) = own else {
+                     return Ok(None);
+                 };
++                if let Some(list) =
++                    (request.language.as_deref()).and_then(cnt_write::chosen_languages)
++                {
++                    own.keep_languages(&list, &own_scenario)?;
++                }
+                 let n = own.chunk_count();
+                 let pak =
+                     crate::playgo::unreal_pak_chunk_max(files.iter().map(|f| f.path.as_str()));
+@@ -1249,7 +1254,7 @@ fn prepare_with(
+         .is_some_and(|o| o.scenario_json.is_some())
+     {
+         let table = cnt_write::game_languages(b"", &own_chunks, &param_json);
+-        progress(&languages_line(None, &table));
++        progress(&languages_line(request.language.as_deref(), &table));
+     } else {
+         progress(&languages_line(
+             request.language.as_deref(),
+diff --git a/ps5upload-fpkg/src/cnt_write.rs b/ps5upload-fpkg/src/cnt_write.rs
+index ef6b9a84813ff3d9bae32a244d84fc36a7f21702..875c8b6e07155ba877db75ffcd97aa5da132cf02 100644
+--- a/ps5upload-fpkg/src/cnt_write.rs
++++ b/ps5upload-fpkg/src/cnt_write.rs
+@@ -321,8 +321,19 @@ fn scenario_json(list: &[&str], default: &str) -> Vec<u8> {
+     .into_bytes()
+ }
+ 
++/// `codes`, separated by commas, each one of [`SCENARIO_LANGUAGES`] and in its order; `None` when
++/// one isn't.
++pub fn chosen_languages(codes: &str) -> Option<Vec<&'static str>> {
++    let named = (codes.split(','))
++        .map(|c| known_language(c.trim()))
++        .collect::<Option<Vec<_>>>()?;
++    let list = SCENARIO_LANGUAGES.iter().filter(|l| named.contains(l));
++    Some(list.copied().collect())
++}
++
+ /// The languages a package declares: `language` when it is one of [`SCENARIO_LANGUAGES`] (that
+-/// one alone), all 31 starting in the game's default when it is [`ALL_LANGUAGES`], and otherwise
++/// one alone), or several of them separated by commas (starting in the game's default when it is
++/// one of those), all 31 starting in the game's default when it is [`ALL_LANGUAGES`], and otherwise
+ /// the game's own (`game`, see [`game_languages`]) exactly.
+ pub fn declared_languages(
+     language: Option<&str>,
+@@ -330,8 +341,15 @@ pub fn declared_languages(
+ ) -> (Vec<&'static str>, &'static str) {
+     match language {
+         Some(ALL_LANGUAGES) => (SCENARIO_LANGUAGES.to_vec(), game.default),
+-        Some(code) => match known_language(code) {
+-            Some(one) => (vec![one], one),
++        Some(codes) => match chosen_languages(codes) {
++            Some(list) => {
++                let default = if list.contains(&game.default) {
++                    game.default
++                } else {
++                    list[0]
++                };
++                (list, default)
++            }
+             None => (game.supported.clone(), game.default),
+         },
+         None => (game.supported.clone(), game.default),
+@@ -1010,6 +1028,20 @@ mod tests {
+     /// The pairs read from Publishing Tools packages: a game, an app, and a DLC, whose
+     /// param.json (trimmed from Clair Obscur's Deluxe Edition Upgrade) names no category or
+     /// DRM type.
++    #[test]
++    fn several_languages_can_be_chosen() {
++        let game = GameLanguages {
++            supported: vec!["en-US", "fr-FR", "pt-BR"],
++            default: "en-US",
++            declared_by: DeclaredBy::Scenario,
++        };
++        let of = |l: &str| declared_languages(Some(l), &game);
++        assert_eq!(of("fr-FR, en-US"), (vec!["en-US", "fr-FR"], "en-US"));
++        assert_eq!(of("pt-BR"), (vec!["pt-BR"], "pt-BR"));
++        assert_eq!(of("fr-FR,xx"), (game.supported.clone(), "en-US"));
++        assert_eq!(chosen_languages("fr-FR,xx"), None);
++    }
++
+     #[test]
+     fn the_content_class_follows_the_param_json() {
+         let game = br#"{"applicationCategoryType": 0, "applicationDrmType": "standard"}"#;
+diff --git a/ps5upload-fpkg/src/playgo.rs b/ps5upload-fpkg/src/playgo.rs
+index 5f87dfd9277238194c7bf1131c585170eeadc1d7..329858605349ca6c266514d86fd6c6daf6cb0d24 100644
+--- a/ps5upload-fpkg/src/playgo.rs
++++ b/ps5upload-fpkg/src/playgo.rs
+@@ -987,6 +987,41 @@ impl OwnLayout {
+         }))
+     }
+ 
++    /// Keeps only the game's languages that are in `chosen`, for a dump of a console that never
++    /// fetched the others. Every chunk stays, as the game may ask about any: one that was for
++    /// other languages alone is empty in such a dump, and is for the kept ones then.
++    /// `scenario_json` is what [`Self::read`] got.
++    pub fn keep_languages(
++        &mut self,
++        chosen: &[&str],
++        scenario_json: &[u8],
++    ) -> std::result::Result<(), String> {
++        let kept = self.language_mask & chosen.iter().fold(0, |m, l| m | language_bit(l));
++        if kept == 0 {
++            return Err(format!(
++                "none of the chosen languages is the game's ({})",
++                language_list(self.language_mask).join(", ")
++            ));
++        }
++        if self.scenario_json.is_some() {
++            self.scenario_json = Some(check_scenario_json(
++                scenario_json,
++                self.scenarios.len(),
++                self.default_scenario,
++                kept,
++            )?);
++        }
++        self.language_mask = kept;
++        // An index into the 31, as in the header.
++        if kept >> 63u16.saturating_sub(self.default_language) & 1 == 0 {
++            self.default_language = kept.leading_zeros() as u16;
++        }
++        for m in &mut self.masks {
++            *m = if *m & kept == 0 { kept } else { *m & kept };
++        }
++        Ok(())
++    }
++
+     pub fn chunk_count(&self) -> u16 {
+         self.masks.len() as u16
+     }
+@@ -1418,6 +1453,45 @@ mod tests {
+         "scenarios":[{"id":0,"type":"playmode","en-US":{"title":"Story"}},{"id":1,"type":"playmode","en-US":{"title":"Extra"}}],
+         "chunkSupportedLanguages":["ja-JP","en-US","fr-FR","de-DE"],"chunkDefaultLanguage":"en-US"}"#;
+ 
++    #[test]
++    fn languages_the_dump_lacks_are_dropped() {
++        let bits = |l: &[&str]| l.iter().fold(0, |m, l| m | language_bit(l));
++        let all = bits(&["ja-JP", "en-US", "fr-FR", "de-DE"]);
++        let own = OwnLayout {
++            labels: vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()],
++            masks: vec![all, bits(&["en-US", "de-DE"]), bits(&["fr-FR"])],
++            language_mask: all,
++            default_language: 0,
++            default_scenario: 0,
++            scenarios: [0, 1]
++                .map(|_| Scenario {
++                    kind: 0x21,
++                    initial: 1,
++                    chunks: vec![0, 1, 2],
++                    label: Vec::new(),
++                })
++                .to_vec(),
++            content_id: String::new(),
++            seed: 0,
++            key: 0,
++            files: Vec::new(),
++            scenario_json: Some(Vec::new()),
++        };
++        let mut kept = own.clone();
++        kept.keep_languages(&["en-US", "it-IT"], SCENARIO_JSON.as_bytes())
++            .unwrap();
++        let en = bits(&["en-US"]);
++        // The French chunk stays, empty in such a dump.
++        assert_eq!((kept.language_mask, &kept.masks[..]), (en, &[en; 3][..]));
++        assert_eq!(kept.default_language, 1);
++        let v: serde_json::Value =
++            serde_json::from_slice(kept.scenario_json.as_deref().unwrap()).unwrap();
++        assert_eq!(v["chunkSupportedLanguages"], serde_json::json!(["en-US"]));
++        assert_eq!(v["scenarios"][1]["en-US"]["title"], "Extra");
++        let why = own.clone().keep_languages(&["it-IT"], b"").unwrap_err();
++        assert!(why.contains("ja-JP, en-US, fr-FR, de-DE"), "{why}");
++    }
++
+     #[test]
+     fn own_layout_reads_a_publishing_tools_table() {
+         assert!(OwnLayout::read(b"", b"", b"", b"").unwrap().is_none());

@@ -11,8 +11,9 @@
 //!
 //! - a container header (`\x7FCNT`, signed under `PkgPublicKeys[3]`), its entries from 0x2000:
 //!   the keys, the image key wrapped under the fake key, digests, names, the PlayGo files, a
-//!   debug licence, `param.sfo` (its `PUBTOOLINFO` and `PUBTOOLVER` rewritten), and every file
-//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...);
+//!   debug licence, `param.sfo` (its `PUBTOOLINFO` and `PUBTOOLVER` rewritten), every file
+//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...),
+//!   and a game's trophy sets (`trophy/trophyNN.trp`);
 //! - from the next 512 KiB on, an outer PFS of 64 KiB blocks, signed and encrypted (AES-XTS per
 //!   4 KiB sector) with keys from the content ID and the all-zero passcode, its seed all zeros;
 //! - its one file, `pfs_image.dat`: a version-6 PFSC whose blocks are stored (or zlib where that
@@ -24,7 +25,9 @@
 //! bytes to the next block, but sizes the folder by the entries alone) is sized to hold them;
 //! only the top `sce_sys` gives entries (LibOrbisPkg also leaves out of the image entry-named
 //! files of any folder named `sce_sys`); the licence a game already has is kept (Alembic's
-//! choice). Where neither applies, the package is LibOrbisPkg's byte for byte (tests).
+//! choice); a game's trophy sets are entries, as in Sony's packages (LibOrbisPkg leaves them in
+//! the image, where the console doesn't look: registering the trophies then fails with
+//! 0x80551626 and the game is closed at launch). Where none applies, the package is LibOrbisPkg's byte for byte (tests).
 //!
 //! An add-on with files (CATEGORY `ac`, LibOrbisPkg's `pkg_ps4_ac_data`) is written too: type AC,
 //! no PlayGo entries, no keystone, no least image size, and always a debug licence, which carries
@@ -40,7 +43,13 @@
 //! bytes of signature per 64 KiB), never with the game's size. Each file's SHA-256 is taken on
 //! the way, so [`read_back`] can compare the finished package with what went in.
 //! Compressed, the blocks are first written past where the data will start, then copied down
-//! signed and encrypted once the image's size is known: the file never outgrows a stored one.
+//! signed and encrypted once the image's size is known: the file grows with what is written, to
+//! about the finished package's size, and never outgrows a stored one.
+//!
+//! In two parts ([`begin`], [`finish`]), for a console whose games can only be decrypted once
+//! they are closed: `begin` compresses every file but the executables, which are laid out last,
+//! and returns a [`Stash`] to keep; `finish`, with the executables decrypted, appends them, writes
+//! the header and inodes (stored, as only they depend on those files' sizes) and goes on as above.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -63,6 +72,7 @@ const SECTOR: u64 = 0x1000;
 const BODY_OFFSET: u64 = 0x2000;
 const CONTENT_TYPE_GD: u32 = 0x1A;
 const CONTENT_TYPE_AC: u32 = 0x1B;
+const CONTENT_TYPE_AL: u32 = 0x1C;
 const DRM_PS4: u32 = 0xF;
 /// Blocks read, signed and encrypted together: 8 MiB.
 const BATCH: usize = 128;
@@ -553,6 +563,11 @@ fn entry_id_for_path(rel: &str) -> Option<u32> {
     None
 }
 
+/// The entry ID of a trophy set, by its path inside `sce_sys`.
+fn trophy_entry(rel: &str) -> Option<u32> {
+    entry_id_for_path(rel).filter(|id| (0x1400..0x1464).contains(id))
+}
+
 /// `sce_sys` files the package makes again, never taken from the game; `param.json` is what
 /// our images of a PS4 game carry ([`crate::ps4_param`]), never part of a package.
 fn generated(name: &str) -> bool {
@@ -602,6 +617,8 @@ struct FsFile {
     csize: u64,
     compress: bool,
     payload: Payload,
+    /// Laid out after every other file: its size isn't known at [`begin`].
+    late: bool,
 }
 
 /// LibOrbisPkg's `FSDir`/`FSFile` tree: each folder's sub-folders and files in the order added.
@@ -765,6 +782,8 @@ struct Pfs {
     data_sigs: Vec<Sig>,
     file_start: Vec<u64>,
     file_first_sig: Vec<usize>,
+    /// The first block of the late files (the image's end without any).
+    first_late: u64,
 }
 
 const SUPER_ROOT: usize = 0;
@@ -793,6 +812,7 @@ impl Pfs {
             all_nodes: Vec::new(),
             fpt_map: BTreeMap::new(),
             collisions: Vec::new(),
+            first_late: 0,
             fpt_size: 0,
             cr_size: 0,
             dinode_count: 0,
@@ -1308,6 +1328,11 @@ impl Pfs {
                     }
                 }
             }
+            let files = &self.tree.files;
+            // Stable: nothing moves without late files.
+            self.all_nodes
+                .sort_by_key(|n| !n.dir && files[n.index].late);
+            let mut first_late = None;
             for i in 0..self.all_nodes.len() {
                 let n = self.all_nodes[i];
                 let size = self.node_size(n);
@@ -1315,6 +1340,9 @@ impl Pfs {
                 let ino_i = self.ino_of(n);
                 if !n.dir {
                     self.file_start[n.index] = self.ndblock;
+                    if self.tree.files[n.index].late {
+                        first_late.get_or_insert(self.ndblock);
+                    }
                 }
                 let ino = &mut self.inodes[ino_i];
                 ino.db[0] = self.ndblock as i32;
@@ -1328,6 +1356,7 @@ impl Pfs {
                 }
                 self.ndblock += blocks;
             }
+            self.first_late = first_late.unwrap_or(self.ndblock);
         }
         self.ndblock = self.ndblock.max(self.p.min_blocks);
         Ok(())
@@ -1629,6 +1658,66 @@ pub struct Options {
     pub time: Option<i64>,
     /// zlib level of `pfs_image.dat`'s 64 KiB blocks, 0..=9; 0 stores every block.
     pub zlib_level: u32,
+    /// The package of the game that this one, an update (CATEGORY `gp`), is for.
+    pub base: Option<Base>,
+}
+
+/// What an update's package says of the game's it goes over. Read from two of Sony's (Sonic Mania
+/// 1.04 and FINAL FANTASY TYPE-0 1.01) against the game's: its general digests are of type 0x101
+/// and hold the game's content and image digests, and it carries the game's chunk table. It has
+/// no licence of its own and no `nptitle.dat`, and flags 0x62000000 where the game has 0x02000000.
+/// So an update is made for one package of its game, and presumably goes over no other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    pub content_id: String,
+    content: [u8; 32],
+    game: [u8; 32],
+    chunk_dat: Vec<u8>,
+}
+
+impl Base {
+    /// The base an update's [`begin`] is told of, before its package is there: only its size counts.
+    pub fn later(content_id: &str) -> Self {
+        Self {
+            content_id: content_id.to_string(),
+            content: [0; 32],
+            game: [0; 32],
+            chunk_dat: vec![0; 416],
+        }
+    }
+
+    /// Of the game's package at `path`, one of ours.
+    pub fn read(path: &std::path::Path) -> Result<Self> {
+        let mut file = File::open(path)?;
+        let mut head = vec![0u8; 0x80];
+        read_at(&mut file, 0, &mut head)?;
+        let be32 = |b: &[u8], at: usize| {
+            u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize
+        };
+        if &head[..4] != b"\x7FCNT" || be32(&head, 0x74) != CONTENT_TYPE_GD as usize {
+            return format_err("the game's package isn't a PS4 game's");
+        }
+        let mut rows = vec![0u8; be32(&head, 0x10).min(4096) * 32];
+        read_at(&mut file, be32(&head, 0x18) as u64, &mut rows)?;
+        let mut entry = |id: usize| -> Result<Vec<u8>> {
+            let Some(row) = rows.chunks(32).find(|r| be32(r, 0) == id) else {
+                return format_err(format!("the game's package has no entry {id:#x}"));
+            };
+            let mut data = vec![0u8; be32(row, 20).min(1 << 20)];
+            read_at(&mut file, be32(row, 16) as u64, &mut data)?;
+            Ok(data)
+        };
+        let (digests, chunk_dat) = (entry(0x80)?, entry(0x1001)?);
+        if digests.len() < 0x60 || chunk_dat.len() != 416 {
+            return format_err("the game's package isn't one made here");
+        }
+        Ok(Self {
+            content_id: String::from_utf8_lossy(&head[0x40..0x64]).into_owned(),
+            content: digests[0x20..0x40].try_into().expect("32 bytes"),
+            game: digests[0x40..0x60].try_into().expect("32 bytes"),
+            chunk_dat,
+        })
+    }
 }
 
 /// What [`write`] made.
@@ -1650,16 +1739,88 @@ pub struct Written {
     pub blanked: Vec<String>,
 }
 
+/// What [`begin`] wrote, for [`finish`]: kept in a file between them (serde), so a console that
+/// went down in between can go on.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Stash {
+    pub time: i64,
+    pub zlib_level: u32,
+    /// Where the blocks start in the package's file.
+    at: u64,
+    first_late: u64,
+    /// Each block's start in the data, then the data's length.
+    offsets: Vec<u64>,
+    /// The image's files that are in it: path, size, SHA-256.
+    files: Vec<(String, u64, [u8; 32])>,
+    /// The files that aren't, by their path in the source, and the most each may take.
+    pub late: BTreeMap<String, u64>,
+}
+
+/// Room before a [`Stash`] beyond what the package is planned to need there.
+const STASH_ROOM: u64 = 8 << 20;
+
+enum Phase<'a> {
+    Whole,
+    Begin(&'a BTreeMap<String, u64>),
+    /// Called last before the stash is overwritten, from where on it can't be used again.
+    Finish(&'a Stash, &'a mut dyn FnMut() -> Result<()>),
+}
+
+enum Made {
+    Stash(Stash),
+    Package(Written),
+}
+
+/// Writes every file of `tree` but `late` (paths in it, and the most bytes each will have) to
+/// `out`, empty and readable. `param.sfo` and what else becomes an entry is only measured.
+pub fn begin(
+    tree: &mut dyn SourceTree,
+    out: &mut File,
+    options: &Options,
+    late: &BTreeMap<String, u64>,
+    progress: &mut dyn FnMut(Step, u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Stash> {
+    match write_phase(tree, out, options, Phase::Begin(late), progress, cancel)? {
+        Made::Stash(s) => Ok(s),
+        Made::Package(_) => format_err("begin made a package"),
+    }
+}
+
+/// Makes the package of what [`begin`] left in `out`. `tree` lists the same files at the same
+/// sizes, the late ones at their own; only those and the entries are read. Until `commit` is
+/// called nothing `begin` wrote has changed, and a failed `finish` can be run again.
+pub fn finish(
+    tree: &mut dyn SourceTree,
+    out: &mut File,
+    stash: &Stash,
+    base: Option<Base>,
+    commit: &mut dyn FnMut() -> Result<()>,
+    progress: &mut dyn FnMut(Step, u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Written> {
+    let options = Options {
+        time: Some(stash.time),
+        zlib_level: stash.zlib_level,
+        base,
+    };
+    let phase = Phase::Finish(stash, commit);
+    match write_phase(tree, out, &options, phase, progress, cancel)? {
+        Made::Package(w) => Ok(w),
+        Made::Stash(_) => format_err("finish made no package"),
+    }
+}
+
 /// Why this tree can't become a PS4 package, in words; `None` when it can.
 pub fn refusal(tree: &mut dyn SourceTree) -> Option<String> {
-    match game_sfo(tree) {
+    match game_sfo(tree, false) {
         Ok(_) => None,
         Err(e) => Some(e.to_string()),
     }
 }
 
 /// The game's `param.sfo`: its listed path and bytes, after checking it is a PS4 game's.
-fn game_sfo(tree: &mut dyn SourceTree) -> Result<(String, Sfo)> {
+fn game_sfo(tree: &mut dyn SourceTree, update: bool) -> Result<(String, Sfo)> {
     let Some(path) = tree
         .files()
         .iter()
@@ -1676,6 +1837,12 @@ fn game_sfo(tree: &mut dyn SourceTree) -> Result<(String, Sfo)> {
     let category = sfo.display("CATEGORY");
     match category.as_str() {
         // `gdo`, `gpo`: a PS2 Classic and its update.
+        "gp" | "gpo" if update => {}
+        _ if update => {
+            return format_err(format!(
+                "this isn't a PS4 update (its CATEGORY is {category:?}, not \"gp\")"
+            ))
+        }
         "gd" | "gdo" => {}
         "gp" | "gpo" => {
             return format_err(format!(
@@ -1867,6 +2034,9 @@ struct Header {
     package_size: u64,
     pfs_image_digest: [u8; 32],
     pfs_signed_digest: [u8; 32],
+    /// A licence alone (type AL): no image, and nothing said about one.
+    bare: bool,
+    update: bool,
 }
 
 impl Header {
@@ -1877,14 +2047,21 @@ impl Header {
         put_be32(h, 0x10, self.entry_count);
         put_be16(h, 0x14, 6);
         put_be16(h, 0x16, self.entry_count as u16);
-        put_be32(h, 0x18, 0x2A80);
+        // Where the table is: an update's general digests before it are longer.
+        put_be32(h, 0x18, if self.update { 0x2AC0 } else { 0x2A80 });
         put_be32(h, 0x1C, self.main_ent_data_size);
         put_be64(h, 0x20, BODY_OFFSET);
         put_be64(h, 0x28, self.body_size);
         h[0x40..0x40 + self.content_id.len()].copy_from_slice(self.content_id.as_bytes());
         put_be32(h, 0x70, DRM_PS4);
         put_be32(h, 0x74, self.content_type);
-        put_be32(h, 0x78, 0x0A00_0000); // Unk_x8000000 | GD_AC
+        // Unk_x8000000 | GD_AC
+        let flags = match (self.bare, self.update) {
+            (true, _) => 0x0800_0000,
+            (_, true) => 0x6A00_0000, // and CUMULATIVE_PATCH
+            _ => 0x0A00_0000,
+        };
+        put_be32(h, 0x78, flags);
         put_be32(h, 0x7C, self.promote_size);
         put_be32(h, 0x80, 0x2016_1020);
         put_be32(h, 0x84, 0x0173_8551);
@@ -1894,6 +2071,9 @@ impl Header {
         h[0x140..0x160].copy_from_slice(&self.digest_table);
         h[0x160..0x180].copy_from_slice(&self.body_digest);
         put_be32(h, 0x400, 1);
+        if self.bare {
+            return;
+        }
         put_be32(h, 0x404, 1);
         put_be64(h, 0x408, 0x8000_0000_0000_03CC);
         put_be64(h, 0x410, self.pfs_offset);
@@ -1949,6 +2129,203 @@ fn each_block(buf: &mut [u8], job: &(dyn Fn(usize, &mut [u8]) + Sync)) {
     });
 }
 
+/// An entry's two flag words: encrypted or not, and with which key.
+fn entry_flags(id: u32) -> (u32, u32) {
+    match id {
+        0x1 => (0x4000_0000, 0),
+        0x10 => (0x6000_0000, 0),
+        0x20 => (0xE000_0000, 3 << 12),
+        0x80 => (0x6000_0000, 0),
+        0x100 => (0x6000_0000, 0),
+        0x200 => (0x4000_0000, 0),
+        0x400 => (0x8000_0000, 3 << 12),
+        0x401 => (0x8000_0000, 2 << 12),
+        _ => (0, 0),
+    }
+}
+
+// The first entries, the same in every package.
+const K_KEYS: usize = 0;
+const K_IMAGE_KEY: usize = 1;
+const K_GENERAL: usize = 2;
+const K_METAS: usize = 3;
+const K_DIGESTS: usize = 4;
+const K_NAMES: usize = 5;
+
+/// FinishPkg's second half: the container of laid out `entries`, with its digests and signature.
+fn seal(
+    entries: &mut [Entry],
+    header: &mut Header,
+    content_id: &str,
+    passcode: &str,
+) -> Result<Vec<u8>> {
+    let count = entries.len();
+    let mut body = vec![0u8; (BODY_OFFSET + header.body_size) as usize];
+    let mut sorted: Vec<usize> = (0..count).collect();
+    sorted.sort_by_key(|i| entries[*i].id);
+    let mut metas = vec![0u8; count * 32];
+    for (i, e) in sorted.iter().enumerate() {
+        metas[i * 32..i * 32 + 32].copy_from_slice(&entries[*e].row());
+    }
+    entries[K_METAS].data = metas;
+    for e in entries.iter() {
+        let mut data = e.data.clone();
+        data.resize(e.size as usize, 0);
+        if e.flags1 & 0x8000_0000 != 0 {
+            if !data.len().is_multiple_of(16) {
+                return format_err("an encrypted entry is not a multiple of 16 bytes");
+            }
+            let key = package_key(content_id, passcode, (e.flags2 >> 12) & 0xF);
+            let mut seed_in = e.row().to_vec();
+            seed_in.extend_from_slice(&key);
+            let seed = sha256(&seed_in);
+            let mut k = [0u8; 16];
+            k.copy_from_slice(&seed[16..]);
+            let mut iv = [0u8; 16];
+            iv.copy_from_slice(&seed[..16]);
+            crate::crypto::aes128_cbc_encrypt(&k, iv, &mut data);
+        }
+        let at = e.offset as usize;
+        if at + data.len() > body.len() {
+            return format_err("a container entry runs into the image");
+        }
+        body[at..at + data.len()].copy_from_slice(&data);
+    }
+    {
+        let digests_at = entries[K_DIGESTS].offset as usize;
+        for (i, e) in sorted.iter().enumerate().skip(1) {
+            let e = &entries[*e];
+            let d = sha256(&body[e.offset as usize..(e.offset + e.size) as usize]);
+            entries[K_DIGESTS].data[i * 32..i * 32 + 32].copy_from_slice(&d);
+            body[digests_at + i * 32..digests_at + i * 32 + 32].copy_from_slice(&d);
+        }
+        header.body_digest =
+            sha256(&body[BODY_OFFSET as usize..(BODY_OFFSET + header.body_size) as usize]);
+        header.digest_table = sha256(&entries[K_DIGESTS].data);
+        let slice = |e: &Entry, size: u32| &body[e.offset as usize..(e.offset + size) as usize];
+        let mut sc = Vec::new();
+        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS, K_DIGESTS] {
+            sc.extend_from_slice(slice(&entries[k], entries[k].size));
+        }
+        header.sc_entries1 = sha256(&sc);
+        sc.clear();
+        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS] {
+            let size = if k == K_METAS {
+                6 * 0x20
+            } else {
+                entries[k].size
+            };
+            sc.extend_from_slice(slice(&entries[k], size));
+        }
+        header.sc_entries2 = sha256(&sc);
+    }
+    header.write(&mut body);
+    let head = sha256(&body[..0xFE0]);
+    body[0xFE0..0x1000].copy_from_slice(&head);
+    let whole_head = sha256(&body[..0x1000]);
+    let signature = mt_wrap(public_key(3), &whole_head);
+    body[0x1000..0x1100].copy_from_slice(&signature);
+    Ok(body)
+}
+
+/// Today (UTC) as `yyyymmdd`.
+pub fn today() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let (y, m, d) = civil_from_days(now.div_euclid(86_400));
+    format!("{y:04}{m:02}{d:02}")
+}
+
+/// Writes the package of a PS4 DLC that only unlocks what its game has (type AL, LibOrbisPkg's
+/// `pkg_ps4_ac_nodata`): `param.sfo` and a debug licence. `date`: `yyyymmdd`, its creation date.
+pub fn write_licence(content_id: &str, title: &str, date: &str, out: &mut File) -> Result<u64> {
+    let shaped = content_id.len() == 36
+        && content_id.is_ascii()
+        && &content_id[6..7] == "-"
+        && &content_id[16..20] == "_00-"
+        && content_id
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-' || c == b'_');
+    if !shaped {
+        return format_err(format!(
+            "{content_id} is not a content ID like UP0000-CUSA00000_00-0000000000000000"
+        ));
+    }
+    if !digits(date, 8) {
+        return format_err("the date is not yyyymmdd");
+    }
+    let title: String = title.chars().take(40).collect();
+    let info = format!("c_date={date}");
+    let sfo = param_sfo(&[
+        ("ATTRIBUTE", SfoField::Number(0)),
+        ("CATEGORY", SfoField::Text("ac", 4)),
+        ("CONTENT_ID", SfoField::Text(content_id, 48)),
+        ("FORMAT", SfoField::Text("obs", 4)),
+        ("PUBTOOLINFO", SfoField::Text(&info, 0x200)),
+        ("PUBTOOLVER", SfoField::Number(0x0289_0000)),
+        ("TITLE", SfoField::Text(&title, 128)),
+        ("TITLE_ID", SfoField::Text(&content_id[7..16], 12)),
+        ("VERSION", SfoField::Text("01.00", 8)),
+    ])?;
+    let passcode = DEFAULT_PASSCODE;
+    let ekpfs = package_key(content_id, passcode, 1);
+    let (licence, licence_info) = license::ps4_license_al(content_id);
+    // As every package: the fixed ones, then the licence, param.sfo and the reserved one.
+    let mut entries = vec![
+        Entry::new(0x10, None, entry_keys(content_id, passcode)),
+        Entry::new(0x20, None, mt_wrap(&keys::PS4_FAKE_MODULUS, &ekpfs)),
+        Entry::new(0x80, None, vec![0u8; 0x180]),
+        Entry::new(0x100, None, Vec::new()),
+        Entry::new(0x1, None, Vec::new()),
+        Entry::new(0x200, None, b"\0param.sfo\0".to_vec()),
+        Entry::new(0x400, None, licence),
+        Entry::new(0x401, None, licence_info),
+        Entry::new(0x1000, Some("param.sfo"), sfo.clone()),
+        Entry::new(0x409, None, vec![0u8; 0x2000]),
+    ];
+    let count = entries.len();
+    entries[K_DIGESTS].data = vec![0u8; count * 32];
+    let mut offset = BODY_OFFSET;
+    for (i, e) in entries.iter_mut().enumerate() {
+        (e.flags1, e.flags2) = entry_flags(e.id);
+        e.name_offset = u32::from(e.name.is_some());
+        e.offset = offset as u32;
+        e.size = match i {
+            K_METAS => count * 32,
+            _ => e.data.len(),
+        } as u32;
+        offset = align(offset + u64::from(e.size), 16);
+    }
+    let mut header = Header {
+        entry_count: count as u32,
+        main_ent_data_size: (2048 + 256 + 0x180 + count * 32 + count * 32) as u32,
+        body_size: align(offset, 0x80000) - BODY_OFFSET,
+        content_id: content_id.to_string(),
+        content_type: CONTENT_TYPE_AL,
+        bare: true,
+        ..Header::default()
+    };
+    let major = sha256(b"ATTRIBUTE0x00000000CATEGORYacFORMATobsPUBTOOLVER0x02890000");
+    let mut content = vec![0u8; 56];
+    content[..36].copy_from_slice(content_id.as_bytes());
+    put_be32(&mut content, 48, DRM_PS4);
+    put_be32(&mut content, 52, CONTENT_TYPE_AL);
+    content.extend_from_slice(&major);
+    let g = &mut entries[K_GENERAL].data;
+    put_be16(g, 0, 0xD256);
+    put_be16(g, 2, 0x100);
+    put_be32(g, 0x1C, 0x2 | 0x8 | 0x20 | 0x40); // no digest of a game's image
+    g[0x20..0x40].copy_from_slice(&sha256(&content));
+    g[0x60..0x80].copy_from_slice(&header.digest());
+    g[0xA0..0xC0].copy_from_slice(&major);
+    g[0xC0..0xE0].copy_from_slice(&sha256(&sfo));
+    let package = seal(&mut entries, &mut header, content_id, passcode)?;
+    write_at(out, 0, &package)?;
+    out.sync_all()?;
+    Ok(package.len() as u64)
+}
+
 /// Writes the PS4 package of the game in `tree` to `out` (empty, readable and writable); see
 /// the module docs. `progress` hears each step's bytes done and total.
 pub fn write(
@@ -1958,10 +2335,31 @@ pub fn write(
     progress: &mut dyn FnMut(Step, u64, u64),
     cancel: &AtomicBool,
 ) -> Result<Written> {
+    match write_phase(tree, out, options, Phase::Whole, progress, cancel)? {
+        Made::Package(w) => Ok(w),
+        Made::Stash(_) => format_err("no package was made"),
+    }
+}
+
+fn write_phase(
+    tree: &mut dyn SourceTree,
+    out: &mut File,
+    options: &Options,
+    mut phase: Phase,
+    progress: &mut dyn FnMut(Step, u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Made> {
+    if !matches!(phase, Phase::Whole) && options.zlib_level == 0 {
+        return format_err("a package made in two parts is a compressed one");
+    }
     let passcode = DEFAULT_PASSCODE;
-    let (sfo_path, mut sfo) = game_sfo(tree)?;
+    let update = options.base.as_ref();
+    let (sfo_path, mut sfo) = game_sfo(tree, update.is_some())?;
     let content_id = sfo.display("CONTENT_ID");
     let addon = sfo.display("CATEGORY") == "ac";
+    if update.is_some_and(|b| b.content_id != content_id) {
+        return format_err("the update is for another game than the package it is to go over");
+    }
     let content_type = if addon {
         CONTENT_TYPE_AC
     } else {
@@ -2073,6 +2471,10 @@ pub fn write(
         /// sce_sys files that become entries: (ID, name, source path).
         entries: Vec<(u32, String, String)>,
         empty_dirs: Vec<String>,
+        /// An add-on reads as its image alone, so its trophy sets stay there.
+        addon: bool,
+        update: bool,
+        late: BTreeMap<String, u64>,
     }
     fn add(w: &mut Walk, node: &Node, dir: usize, rel: Option<&str>, path: &str) {
         let top = dir == 0;
@@ -2127,7 +2529,8 @@ pub fn write(
                     w.licence_info = Some((src.clone(), format!("{path}{name}")));
                     continue;
                 }
-                if generated(name) {
+                // An update has the game's title, licence and chunk table.
+                if generated(name) || (w.update && name == "nptitle.dat") {
                     continue;
                 }
                 if let Some(id) = entry_id_for_name(name) {
@@ -2135,6 +2538,17 @@ pub fn write(
                     continue;
                 }
             }
+            if let Some(rel) = rel.filter(|_| !w.addon) {
+                let name = format!("{rel}{name}");
+                let changes = |id: &u32| w.update && (0x1260..0x1280).contains(id);
+                if let Some(id) =
+                    trophy_entry(&name).or_else(|| entry_id_for_path(&name).filter(changes))
+                {
+                    w.entries.push((id, name, src.clone()));
+                    continue;
+                }
+            }
+            let late = w.late.contains_key(src);
             w.fs.add_file(FsFile {
                 name: name.clone(),
                 parent: dir,
@@ -2142,6 +2556,7 @@ pub fn write(
                 csize: *size,
                 compress: false,
                 payload: Payload::Source(src.clone()),
+                late,
             });
         }
     }
@@ -2152,6 +2567,13 @@ pub fn write(
         licence_info: None,
         entries: Vec::new(),
         empty_dirs: Vec::new(),
+        addon,
+        update: update.is_some(),
+        late: match &phase {
+            Phase::Whole => BTreeMap::new(),
+            Phase::Begin(late) => (*late).clone(),
+            Phase::Finish(stash, _) => stash.late.clone(),
+        },
     };
     add(&mut w, &root, 0, None, "");
     let Some(sce_sys) = w.sce_sys else {
@@ -2159,8 +2581,24 @@ pub fn write(
     };
     let mut files: Vec<Expected> = Vec::new();
     let mut fs = w.fs;
+    for f in fs.files.iter_mut().filter(|f| f.late) {
+        let Payload::Source(path) = &f.payload else {
+            continue;
+        };
+        let most = w.late[path];
+        if f.size > most {
+            return format_err(format!(
+                "{path} takes {} bytes, more than the {most} left for it",
+                f.size
+            ));
+        }
+        if matches!(phase, Phase::Begin(_)) {
+            (f.size, f.csize) = (most, most);
+        }
+    }
     // A game needs a keystone; the one for the passcode when it has none.
     let made_keystone = !addon
+        && update.is_none()
         && !fs.dirs[sce_sys]
             .files
             .iter()
@@ -2177,6 +2615,7 @@ pub fn write(
             csize: keystone.len() as u64,
             compress: false,
             payload: Payload::Memory(keystone),
+            late: false,
         });
     }
     // The game's licence when it has a whole one, else a debug one.
@@ -2253,16 +2692,16 @@ pub fn write(
     };
 
     // The entries, in body order.
-    const K_KEYS: usize = 0;
-    const K_IMAGE_KEY: usize = 1;
-    const K_GENERAL: usize = 2;
-    const K_METAS: usize = 3;
-    const K_DIGESTS: usize = 4;
-    const K_NAMES: usize = 5;
     // A game's only: an add-on has no PlayGo entries.
     const K_CHUNK_DAT: usize = 6;
     const K_CHUNK_SHA: usize = 7;
-    let k_sfo = if addon { 8 } else { 11 };
+    let k_sfo = if addon {
+        8
+    } else if update.is_some() {
+        9
+    } else {
+        11
+    };
     let mut entries = vec![
         Entry::new(0x10, None, entry_keys(&content_id, passcode)),
         Entry::new(0x20, None, mt_wrap(&keys::PS4_FAKE_MODULUS, &ekpfs)),
@@ -2282,12 +2721,21 @@ pub fn write(
             ),
         ]);
     }
+    if update.is_none() {
+        entries.extend([
+            Entry::new(0x400, None, licence),
+            Entry::new(0x401, None, licence_info),
+        ]);
+    }
     entries.extend([
-        Entry::new(0x400, None, licence),
-        Entry::new(0x401, None, licence_info),
         Entry::new(0x1000, Some("param.sfo"), Vec::new()),
         Entry::new(0x409, None, vec![0u8; 0x2000]),
     ]);
+    if let Some(base) = update {
+        entries[K_GENERAL].data = vec![0u8; 0x1C0];
+        let table = base.chunk_dat.clone();
+        entries.push(Entry::new(0x1008, Some("app/playgo-chunk.dat"), table));
+    }
     for (id, name, data) in file_entries {
         entries.push(Entry::new(id, Some(&name), data));
     }
@@ -2328,6 +2776,7 @@ pub fn write(
     let mut header = Header {
         content_id: content_id.clone(),
         content_type,
+        update: update.is_some(),
         ..Header::default()
     };
     let mut sfo_out;
@@ -2341,6 +2790,7 @@ pub fn write(
             csize: inner_size,
             compress: true,
             payload: Payload::Inner,
+            late: false,
         });
         let outer = Pfs::plan(
             outer_tree,
@@ -2391,17 +2841,7 @@ pub fn write(
         loop {
             let mut offset = BODY_OFFSET;
             for i in 0..count {
-                let (f1, f2) = match entries[i].id {
-                    0x1 => (0x4000_0000, 0),
-                    0x10 => (0x6000_0000, 0),
-                    0x20 => (0xE000_0000, 3 << 12),
-                    0x80 => (0x6000_0000, 0),
-                    0x100 => (0x6000_0000, 0),
-                    0x200 => (0x4000_0000, 0),
-                    0x400 => (0x8000_0000, 3 << 12),
-                    0x401 => (0x8000_0000, 2 << 12),
-                    _ => (0, 0),
-                };
+                let (f1, f2) = entry_flags(entries[i].id);
                 entries[i].flags1 = f1;
                 entries[i].flags2 = f2;
                 entries[i].offset = offset as u32;
@@ -2437,7 +2877,8 @@ pub fn write(
             let body = offset - BODY_OFFSET;
             header.entry_count = count as u32;
             header.body_size = align(BODY_OFFSET + body, 0x80000) - BODY_OFFSET;
-            header.main_ent_data_size = (2048 + 256 + 0x180 + count * 32 + count * 32) as u32;
+            header.main_ent_data_size =
+                (2048 + 256 + entries[K_GENERAL].data.len() + count * 32 + count * 32) as u32;
             header.pfs_offset = BODY_OFFSET + header.body_size;
             header.pfs_size = pfs_size;
             header.package_size = header.body_size + BODY_OFFSET + pfs_size;
@@ -2462,19 +2903,109 @@ pub fn write(
         let data_at = header.pfs_offset + outer.file_start[0] * BS + pfsc.len() as u64;
         match image.stash {
             _ if options.zlib_level == 0 => {}
+            // No `set_len`: the drive would hold room for every block stored until the end.
             None => {
-                out.set_len(header.package_size)?;
-                let len = compress(
+                let (mut at, mut offsets) = (data_at, vec![0]);
+                let (mut blocks, mut of) = (0..inner_size / BS, 2 * inner_size);
+                // Only the header and the inodes say how long the late files are.
+                let head = 1 + inner.dinode_block_count;
+                let mut stored = 0;
+                match &phase {
+                    Phase::Whole => {}
+                    Phase::Begin(_) => {
+                        at += STASH_ROOM;
+                        blocks.end = inner.first_late;
+                        of = blocks.end * BS;
+                        stored = head;
+                    }
+                    Phase::Finish(s, _) => {
+                        let known: HashMap<&str, (u64, [u8; 32])> = (s.files.iter())
+                            .map(|(p, n, h)| (p.as_str(), (*n, *h)))
+                            .collect();
+                        let mut early = 0;
+                        for (f, file) in inner.tree.files.iter().enumerate() {
+                            if file.late {
+                                continue;
+                            }
+                            let path = inner.tree.file_path(f);
+                            match known.get(path.as_str()) {
+                                Some((size, hash)) if *size == file.size => {
+                                    image.hashes.done.insert(f, *hash);
+                                }
+                                _ => {
+                                    return format_err(format!(
+                                        "{path} isn't what the package was begun with"
+                                    ))
+                                }
+                            }
+                            early += 1;
+                        }
+                        if early != known.len()
+                            || s.first_late != inner.first_late
+                            || s.offsets.len() as u64 != s.first_late + 1
+                        {
+                            return format_err("the game isn't the one the package was begun with");
+                        }
+                        (at, offsets) = (s.at, s.offsets.clone());
+                        blocks.start = s.first_late;
+                    }
+                }
+                compress(
                     &mut image,
                     out,
-                    data_at,
-                    &mut pfsc,
+                    at,
+                    blocks,
+                    stored,
+                    &mut offsets,
                     options.zlib_level,
-                    &mut |done| progress(Step::Write, done, 2 * inner_size),
+                    &mut |done| progress(Step::Write, done, of),
                     cancel,
                 )?;
-                pfsc_size = pfsc.len() as u64 + len;
-                image.stash = Some((data_at, len));
+                match &mut phase {
+                    Phase::Whole => {}
+                    Phase::Begin(late) => {
+                        out.sync_all()?;
+                        let files = (inner.tree.files.iter().enumerate())
+                            .filter(|(_, file)| !file.late)
+                            .map(|(f, file)| {
+                                let path = inner.tree.file_path(f);
+                                let hash = match image.hashes.done.get(&f) {
+                                    Some(h) => *h,
+                                    None if file.size == 0 => sha256(&[]),
+                                    None => {
+                                        return format_err(format!(
+                                            "{path} was not read in order while it was packaged"
+                                        ))
+                                    }
+                                };
+                                Ok((path, file.size, hash))
+                            })
+                            .collect::<Result<_>>()?;
+                        return Ok(Made::Stash(Stash {
+                            time,
+                            zlib_level: options.zlib_level,
+                            at,
+                            first_late: inner.first_late,
+                            offsets,
+                            files,
+                            late: (*late).clone(),
+                        }));
+                    }
+                    // `begin` left these blocks as they are, at 64 KiB each. Written before
+                    // `commit`, but every `finish` writes them.
+                    Phase::Finish(..) => {
+                        for b in 0..head {
+                            write_at(out, at + b * BS, &image.meta[&b])?;
+                        }
+                    }
+                }
+                let header = pfsc.len() as u64;
+                for (i, o) in offsets.iter().enumerate() {
+                    put64(&mut pfsc, 0x400 + i * 8, header + o);
+                }
+                let len = offsets[offsets.len() - 1];
+                pfsc_size = header + len;
+                image.stash = Some((at, len));
                 continue;
             }
             // ponytail: a stash that grew past where it was written fails here; re-run with `stored`.
@@ -2487,6 +3018,9 @@ pub fn write(
     };
     let pfs_size = outer.size();
 
+    if let Phase::Finish(_, commit) = &mut phase {
+        commit()?;
+    }
     // The outer PFS, straight into the package; then the stash past its end cut off.
     if image.stash.is_none() {
         out.set_len(header.package_size)?;
@@ -2589,72 +3123,14 @@ pub fn write(
         g[0x60..0x80].copy_from_slice(&head);
         g[0xA0..0xC0].copy_from_slice(&major_digest);
         g[0xC0..0xE0].copy_from_slice(&param_digest);
+        if let Some(base) = update {
+            put_be16(g, 2, 0x101);
+            put_be32(g, 0x1C, 0x2 | 0x4 | 0x8 | 0x20 | 0x40 | 0x400 | 0x1000);
+            g[0x140..0x160].copy_from_slice(&base.content);
+            g[0x180..0x1A0].copy_from_slice(&base.game);
+        }
     }
-    let mut body = vec![0u8; header.pfs_offset as usize];
-    let mut sorted: Vec<usize> = (0..count).collect();
-    sorted.sort_by_key(|i| entries[*i].id);
-    let mut metas = vec![0u8; count * 32];
-    for (i, e) in sorted.iter().enumerate() {
-        metas[i * 32..i * 32 + 32].copy_from_slice(&entries[*e].row());
-    }
-    entries[K_METAS].data = metas;
-    for e in &entries {
-        let mut data = e.data.clone();
-        data.resize(e.size as usize, 0);
-        if e.flags1 & 0x8000_0000 != 0 {
-            if !data.len().is_multiple_of(16) {
-                return format_err("an encrypted entry is not a multiple of 16 bytes");
-            }
-            let key = package_key(&content_id, passcode, (e.flags2 >> 12) & 0xF);
-            let mut seed_in = e.row().to_vec();
-            seed_in.extend_from_slice(&key);
-            let seed = sha256(&seed_in);
-            let mut k = [0u8; 16];
-            k.copy_from_slice(&seed[16..]);
-            let mut iv = [0u8; 16];
-            iv.copy_from_slice(&seed[..16]);
-            crate::crypto::aes128_cbc_encrypt(&k, iv, &mut data);
-        }
-        let at = e.offset as usize;
-        if at + data.len() > body.len() {
-            return format_err("a container entry runs into the image");
-        }
-        body[at..at + data.len()].copy_from_slice(&data);
-    }
-    {
-        let digests_at = entries[K_DIGESTS].offset as usize;
-        for (i, e) in sorted.iter().enumerate().skip(1) {
-            let e = &entries[*e];
-            let d = sha256(&body[e.offset as usize..(e.offset + e.size) as usize]);
-            entries[K_DIGESTS].data[i * 32..i * 32 + 32].copy_from_slice(&d);
-            body[digests_at + i * 32..digests_at + i * 32 + 32].copy_from_slice(&d);
-        }
-        header.body_digest =
-            sha256(&body[BODY_OFFSET as usize..(BODY_OFFSET + header.body_size) as usize]);
-        header.digest_table = sha256(&entries[K_DIGESTS].data);
-        let slice = |e: &Entry, size: u32| &body[e.offset as usize..(e.offset + size) as usize];
-        let mut sc = Vec::new();
-        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS, K_DIGESTS] {
-            sc.extend_from_slice(slice(&entries[k], entries[k].size));
-        }
-        header.sc_entries1 = sha256(&sc);
-        sc.clear();
-        for k in [K_KEYS, K_IMAGE_KEY, K_GENERAL, K_METAS] {
-            let size = if k == K_METAS {
-                6 * 0x20
-            } else {
-                entries[k].size
-            };
-            sc.extend_from_slice(slice(&entries[k], size));
-        }
-        header.sc_entries2 = sha256(&sc);
-    }
-    header.write(&mut body);
-    let head = sha256(&body[..0xFE0]);
-    body[0xFE0..0x1000].copy_from_slice(&head);
-    let whole_head = sha256(&body[..0x1000]);
-    let signature = mt_wrap(public_key(3), &whole_head);
-    body[0x1000..0x1100].copy_from_slice(&signature);
+    let body = seal(&mut entries, &mut header, &content_id, passcode)?;
     write_at(out, 0, &body)?;
     // On the drive before the package is read back and named: `File::flush` does nothing, and
     // a write the system only reports late (a full or failing drive, a network share) then
@@ -2701,8 +3177,12 @@ pub fn write(
         empty_dirs.push("sce_sys".into());
     }
     empty_dirs.sort();
-    Ok(Written {
-        kind: if addon { Ps4Kind::Addon } else { Ps4Kind::Game },
+    Ok(Made::Package(Written {
+        kind: match (addon, update) {
+            (true, _) => Ps4Kind::Addon,
+            (_, Some(_)) => Ps4Kind::Patch,
+            _ => Ps4Kind::Game,
+        },
         content_id,
         title,
         title_id,
@@ -2712,7 +3192,7 @@ pub fn write(
         made_licence,
         made_keystone,
         blanked,
-    })
+    }))
 }
 
 /// The outer image (signed and encrypted) at `offset` of `out`: its one file is `pfsc` then
@@ -2868,34 +3348,37 @@ fn write_outer(
 
 /// `pfs_image.dat`'s data at zlib `level`, written in order from `at`: each inner block zlib
 /// where that saves 5% (the `.ffpfsc` rule) and the PS5's inflater reads it (`console_safe`),
-/// else stored as it is; a block shorter than 64 KiB is what the reader inflates. Fills `pfsc`'s
-/// offset table and returns the data's length.
+/// else stored as it is; a block shorter than 64 KiB is what the reader inflates. Of the image's
+/// `blocks`, those below `stored` as they are. `offsets` ends with where the first goes in the data;
+/// each one's end is added.
+#[allow(clippy::too_many_arguments)]
 fn compress(
     inner: &mut InnerImage,
     out: &mut File,
     at: u64,
-    pfsc: &mut [u8],
+    blocks: std::ops::Range<u64>,
+    stored: u64,
+    offsets: &mut Vec<u64>,
     level: u32,
     progress: &mut dyn FnMut(u64),
     cancel: &AtomicBool,
-) -> Result<u64> {
-    let blocks = inner.pfs.size() / BS;
-    let header = pfsc.len() as u64;
+) -> Result<()> {
     let limit = BS as usize * 95 / 100;
     let mut buf = vec![0u8; BATCH * BS as usize];
-    let (mut len, mut first) = (0u64, 0u64);
-    while first < blocks {
+    let mut len = offsets[offsets.len() - 1];
+    let mut first = blocks.start;
+    while first < blocks.end {
         if workshop::checkpoint(cancel) {
             return Err(Error::Cancelled);
         }
-        let count = (BATCH as u64).min(blocks - first);
+        let count = (BATCH as u64).min(blocks.end - first);
         let span = &mut buf[..(count * BS) as usize];
         inner.fill(first, span)?;
         let packed: Vec<std::sync::Mutex<Option<Vec<u8>>>> =
             (0..count).map(|_| Default::default()).collect();
         each_block(span, &|k, block| {
             // The `.ffpfsc` precheck: a block it rules out is stored, as zlib would not save 5%.
-            if crate::ffpfsc_block::incompressible(block, limit) {
+            if first + (k as u64) < stored || crate::ffpfsc_block::incompressible(block, limit) {
                 return;
             }
             let mut e =
@@ -2908,20 +3391,18 @@ fn compress(
         });
         let mut data = Vec::with_capacity(span.len());
         for (k, slot) in packed.into_iter().enumerate() {
-            let row = 0x400 + (first as usize + k) * 8;
-            put64(pfsc, row, header + len + data.len() as u64);
             match slot.into_inner().ok().flatten() {
                 Some(z) => data.extend_from_slice(&z),
                 None => data.extend_from_slice(&span[k * BS as usize..(k + 1) * BS as usize]),
             }
+            offsets.push(len + data.len() as u64);
         }
         write_at(out, at + len, &data)?;
         len += data.len() as u64;
         first += count;
         progress(first * BS);
     }
-    put64(pfsc, 0x400 + blocks as usize * 8, header + len);
-    Ok(len)
+    Ok(())
 }
 
 // ── reading the package back ─────────────────────────────────────────────────────────────────
@@ -3062,6 +3543,7 @@ mod tests {
         let options = Options {
             time: Some(1_700_000_000),
             zlib_level,
+            base: None,
         };
         let cancel = AtomicBool::new(false);
         let written = write(
@@ -3132,6 +3614,446 @@ mod tests {
             "d95d51a6dcd42b839184bebe4ac219ea2087c0eb707dd62096f17f07b37bacc2"
         );
         build(&d, 6);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A game whose executables are locked, then not: what [`begin`] and [`finish`] each read.
+    struct Locked {
+        inner: Box<dyn SourceTree>,
+        files: Vec<crate::source::SourceFile>,
+        /// Only these can be read (`finish`), or everything but these (`begin`).
+        exes: BTreeMap<String, u64>,
+        open: bool,
+    }
+    impl SourceTree for Locked {
+        fn files(&self) -> &[crate::source::SourceFile] {
+            &self.files
+        }
+        fn read(&mut self, path: &str) -> Result<Vec<u8>> {
+            let ours = self.exes.contains_key(path) == self.open;
+            if !ours && !path.starts_with("sce_sys/") {
+                return format_err(format!("{path} can't be read now"));
+            }
+            self.inner.read(path)
+        }
+        fn empty_dirs(&self) -> &[String] {
+            self.inner.empty_dirs()
+        }
+        fn describe(&self) -> String {
+            "locked".into()
+        }
+    }
+
+    #[test]
+    fn ps4_package_in_two_parts() {
+        let d = dir("parts");
+        let src = d.join("src");
+        game(&src);
+        let noise = std::fs::read(src.join("data/noise.bin")).unwrap();
+        for (rel, bytes) in [
+            ("sce_module/libc.prx", noise.as_slice()),
+            ("sce_module/empty.prx", b""),
+            ("sce_sys/trophy/trophy00.trp", b"trophies"),
+            ("sce_sys/about/right.sprx", b"right"),
+            ("zz/last.bin", &noise[..70_000]),
+            ("zz/none.bin", b""),
+        ] {
+            let path = src.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        std::fs::create_dir_all(src.join("data/hollow")).unwrap();
+        let exes = [
+            "eboot.bin",
+            "sce_module/libc.prx",
+            "sce_module/empty.prx",
+            "sce_sys/about/right.sprx",
+        ];
+        let locked = |open: bool| {
+            let inner = crate::source::open(&src).unwrap();
+            let mut files = inner.files().to_vec();
+            // Locked, they have another size.
+            for f in files.iter_mut().filter(|f| exes.contains(&f.path.as_str())) {
+                f.size = if open { f.size } else { f.size / 2 + 7 };
+            }
+            Locked {
+                inner,
+                files,
+                exes: exes.iter().map(|e| (e.to_string(), 3 << 20)).collect(),
+                open,
+            }
+        };
+        let cancel = AtomicBool::new(false);
+        let options = Options {
+            time: Some(1_700_000_000),
+            zlib_level: 6,
+            base: None,
+        };
+        let path = d.join("game.pkg");
+        let file = |new: bool| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(new)
+                .open(&path)
+                .unwrap()
+        };
+        let mut quiet = |_: Step, _: u64, _: u64| {};
+        let mut tree = locked(false);
+        let late = tree.exes.clone();
+        let stash = begin(
+            &mut tree,
+            &mut file(true),
+            &options,
+            &late,
+            &mut quiet,
+            &cancel,
+        )
+        .unwrap();
+        let stash: Stash = serde_json::from_slice(&serde_json::to_vec(&stash).unwrap()).unwrap();
+
+        // Given up on right before the stash would go: it can be done again.
+        let mut stop = || format_err("power cut");
+        let failed = finish(
+            &mut locked(true),
+            &mut file(false),
+            &stash,
+            None,
+            &mut stop,
+            &mut quiet,
+            &cancel,
+        );
+        assert!(failed.unwrap_err().to_string().contains("power cut"));
+        // Not with another game's files.
+        let mut other = locked(true);
+        other
+            .files
+            .iter_mut()
+            .find(|f| f.path == "data/a.bin")
+            .unwrap()
+            .size += 1;
+        let mut go = || Ok(());
+        assert!(finish(
+            &mut other,
+            &mut file(false),
+            &stash,
+            None,
+            &mut go,
+            &mut quiet,
+            &cancel
+        )
+        .is_err());
+        // Nor an executable larger than was planned for.
+        let mut large = locked(true);
+        large
+            .files
+            .iter_mut()
+            .find(|f| f.path == "eboot.bin")
+            .unwrap()
+            .size = 4 << 20;
+        assert!(finish(
+            &mut large,
+            &mut file(false),
+            &stash,
+            None,
+            &mut go,
+            &mut quiet,
+            &cancel
+        )
+        .is_err());
+
+        let mut commits = 0;
+        let mut commit = || {
+            commits += 1;
+            Ok(())
+        };
+        let written = finish(
+            &mut locked(true),
+            &mut file(false),
+            &stash,
+            None,
+            &mut commit,
+            &mut quiet,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(commits, 1);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), written.size);
+        read_back(&path, &written, &mut |_, _| {}, &cancel).unwrap();
+        assert_eq!(trophy_entries(&std::fs::read(&path).unwrap()).len(), 1);
+        // The same files as in a package made in one go, by content.
+        let (_, whole) = build(&d, 6);
+        let list = |w: &Written| -> Vec<_> {
+            (w.files.iter())
+                .filter(|f| !f.path.contains("playgo") && !f.path.ends_with("param.sfo"))
+                .map(|f| (f.path.clone(), f.size, f.sha256))
+                .collect()
+        };
+        assert_eq!(list(&written), list(&whole));
+        assert_eq!(written.empty_dirs, whole.empty_dirs);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The file on the drive while it is written, at its longest.
+    #[test]
+    fn ps4_zlib_package_grows_as_it_is_written() {
+        let d = dir("grow");
+        let src = d.join("src");
+        game(&src);
+        // Several batches of blocks that compress well.
+        std::fs::write(src.join("data/big.bin"), vec![7u8; 64 << 20]).unwrap();
+        let mut tree = crate::source::open(&src).unwrap();
+        let path = d.join("game.pkg");
+        let mut out = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        let options = Options {
+            time: Some(1_700_000_000),
+            zlib_level: 6,
+            base: None,
+        };
+        let longest = std::cell::Cell::new(0);
+        let cancel = AtomicBool::new(false);
+        let written = write(
+            tree.as_mut(),
+            &mut out,
+            &options,
+            &mut |_, _, _| longest.set(longest.get().max(std::fs::metadata(&path).unwrap().len())),
+            &cancel,
+        )
+        .unwrap();
+        drop(out);
+        assert!(written.size < 8 << 20, "{}", written.size);
+        assert!(
+            longest.get() <= written.size + (2 << 20),
+            "{} for {}",
+            longest.get(),
+            written.size
+        );
+        read_back(&path, &written, &mut |_, _| {}, &cancel).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An update made for the package beside it: what it says of that one, and what it lacks.
+    #[test]
+    fn ps4_update_package_names_its_game() {
+        let d = dir("update");
+        let (game_pkg, _) = build(&d, 6);
+        let up = d.join("up");
+        let sfo = |category: &str, id: &str| {
+            param_sfo(&[
+                ("APP_VER", SfoField::Text("01.02", 8)),
+                ("CATEGORY", SfoField::Text(category, 4)),
+                ("CONTENT_ID", SfoField::Text(id, 48)),
+                ("TITLE", SfoField::Text("Test Game", 128)),
+                ("TITLE_ID", SfoField::Text("CUSA01234", 12)),
+            ])
+            .unwrap()
+        };
+        let id = "UP0000-CUSA01234_00-TESTGAME00000000";
+        for (rel, bytes) in [
+            ("sce_sys/param.sfo", sfo("gp", id)),
+            ("sce_sys/npbind.dat", vec![1; 532]),
+            ("sce_sys/nptitle.dat", vec![2; 160]),
+            (
+                "sce_sys/changeinfo/changeinfo.xml",
+                b"<changeinfo/>".to_vec(),
+            ),
+            ("sce_sys/trophy/trophy00.trp", b"more trophies".to_vec()),
+            ("eboot.bin", vec![3; 100_000]),
+        ] {
+            let path = up.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let base = Base::read(&game_pkg).unwrap();
+        assert_eq!(base.content_id, id);
+        let path = d.join("update.pkg");
+        let make = |base: Option<Base>| {
+            let mut out = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .unwrap();
+            let options = Options {
+                time: Some(1_700_000_000),
+                zlib_level: 6,
+                base,
+            };
+            let mut tree = crate::source::open(&up).unwrap();
+            write(
+                tree.as_mut(),
+                &mut out,
+                &options,
+                &mut |_, _, _| {},
+                &AtomicBool::new(false),
+            )
+        };
+        assert!(make(None).is_err());
+        let written = make(Some(base)).unwrap();
+        assert_eq!(written.kind, Ps4Kind::Patch);
+        read_back(&path, &written, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        assert!(!written
+            .files
+            .iter()
+            .any(|f| f.path.contains("licen") || f.path.contains("nptitle")));
+
+        let (game, update) = (
+            std::fs::read(&game_pkg).unwrap(),
+            std::fs::read(&path).unwrap(),
+        );
+        let be = |p: &[u8], at: usize| u32::from_be_bytes(p[at..at + 4].try_into().unwrap());
+        let entry = |p: &[u8], id: u32| -> Option<Vec<u8>> {
+            let (n, t) = (be(p, 0x10) as usize, be(p, 0x18) as usize);
+            let r = (0..n).map(|i| t + i * 32).find(|r| be(p, *r) == id)?;
+            let at = be(p, r + 16) as usize;
+            Some(p[at..at + be(p, r + 20) as usize].to_vec())
+        };
+        assert_eq!((be(&update, 0x74), be(&update, 0x78)), (0x1A, 0x6A00_0000));
+        let (of, its) = (entry(&game, 0x80).unwrap(), entry(&update, 0x80).unwrap());
+        assert_eq!((of.len(), its.len()), (0x180, 0x1C0));
+        assert_eq!(&its[..4], &[0xD2, 0x56, 1, 1]);
+        assert_eq!(be(&its, 0x1C) & 0x1400, 0x1400);
+        assert_eq!(
+            (&its[0x140..0x160], &its[0x180..0x1A0]),
+            (&of[0x20..0x40], &of[0x40..0x60])
+        );
+        assert_eq!(entry(&update, 0x1008), entry(&game, 0x1001));
+        for (id, there) in [
+            (0x400, false),
+            (0x402, false),
+            (0x403, true),
+            (0x1260, true),
+            (0x1400, true),
+        ] {
+            assert_eq!(entry(&update, id).is_some(), there, "{id:#x}");
+        }
+        // Not for a game, nor for another game's package.
+        std::fs::write(up.join("sce_sys/param.sfo"), sfo("gd", id)).unwrap();
+        assert!(make(Some(Base::later(id))).is_err());
+        std::fs::write(up.join("sce_sys/param.sfo"), sfo("gp", id)).unwrap();
+        assert!(make(Some(Base::later("UP0000-CUSA09999_00-TESTGAME00000000"))).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The container's trophy entries, `(id, name, bytes)`, read without our reader.
+    fn trophy_entries(pkg: &[u8]) -> Vec<(u32, String, Vec<u8>)> {
+        let be = |at: usize| u32::from_be_bytes(pkg[at..at + 4].try_into().unwrap()) as usize;
+        let rows: Vec<usize> = (0..be(0x10)).map(|i| be(0x18) + i * 32).collect();
+        let names = be(*rows.iter().find(|r| be(**r) == 0x200).unwrap() + 16);
+        rows.into_iter()
+            .filter(|r| (0x1400..0x1464).contains(&be(*r)))
+            .map(|r| {
+                assert_eq!((be(r + 8), be(r + 12)), (0, 0), "stored in the clear");
+                let name = &pkg[names + be(r + 4)..];
+                let end = name.iter().position(|b| *b == 0).unwrap();
+                (
+                    be(r) as u32,
+                    String::from_utf8(name[..end].to_vec()).unwrap(),
+                    pkg[be(r + 16)..be(r + 16) + be(r + 20)].to_vec(),
+                )
+            })
+            .collect()
+    }
+
+    /// The console registers trophies from the container, never from the image.
+    #[test]
+    fn ps4_trophy_sets_are_container_entries() {
+        let d = dir("trophy");
+        let src = d.join("src");
+        game(&src);
+        std::fs::create_dir_all(src.join("sce_sys/trophy")).unwrap();
+        std::fs::create_dir_all(src.join("data/trophy")).unwrap();
+        // Larger than the 512 KiB the container's body is aligned to.
+        let first: Vec<u8> = (0..700_001u32).map(|i| (i % 251) as u8).collect();
+        for (rel, bytes) in [
+            ("sce_sys/trophy/trophy00.trp", first.as_slice()),
+            ("sce_sys/trophy/trophy01.trp", b"second"),
+            ("sce_sys/trophy/notes.txt", b"kept in the image"),
+            ("data/trophy/trophy00.trp", b"the game's own"),
+        ] {
+            std::fs::write(src.join(rel), bytes).unwrap();
+        }
+        let want = vec![
+            (0x1400, "trophy/trophy00.trp".to_string(), first),
+            (
+                0x1401,
+                "trophy/trophy01.trp".to_string(),
+                b"second".to_vec(),
+            ),
+        ];
+        for level in [0, 6] {
+            // `build` reads every file back too.
+            let (path, written) = build(&d, level);
+            assert_eq!(trophy_entries(&std::fs::read(&path).unwrap()), want);
+            assert_eq!(
+                (written.files.iter())
+                    .filter(|f| f.path.contains("trophy/"))
+                    .count(),
+                4
+            );
+        }
+
+        // And from a package as the source.
+        let pkg = d.join("game-0.pkg");
+        let mut tree = crate::source::open(&pkg).unwrap();
+        let again = d.join("again.pkg");
+        let mut out = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&again)
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let options = Options {
+            time: Some(1_700_000_000),
+            zlib_level: 0,
+            base: None,
+        };
+        write(
+            tree.as_mut(),
+            &mut out,
+            &options,
+            &mut |_, _, _| {},
+            &cancel,
+        )
+        .unwrap();
+        drop(out);
+        assert_eq!(trophy_entries(&std::fs::read(&again).unwrap()), want);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// What LibOrbisPkg 6434772's `pkg_build` makes of the same param.sfo, byte for byte.
+    #[test]
+    fn ps4_licence_package_bytes_are_pinned() {
+        let d = dir("licence");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("dlc.pkg");
+        let mut out = std::fs::File::create(&path).unwrap();
+        let id = "UP0177-CUSA07023_00-SONICMANIA000001";
+        let size = write_licence(id, "Encore DLC", "20230403", &mut out).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!((size, bytes.len()), (0x80000, 0x80000));
+        let hex: String = sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "760158c6af6866ad164c2202692ffc97c16d13179d4cf3f55d4b6020c68854f3"
+        );
+        let info = crate::ps4_pkg::peek_path(&path).unwrap().unwrap();
+        assert_eq!((info.kind, info.has_image), (Ps4Kind::Addon, false));
+        assert_eq!(info.content_id, id);
+        for bad in [
+            "",
+            "UP0177-CUSA07023_00-short",
+            "up0177-CUSA07023_00-SONICMANIA000001",
+        ] {
+            assert!(write_licence(bad, "x", "20230403", &mut out).is_err());
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

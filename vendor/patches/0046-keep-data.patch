@@ -1,0 +1,83 @@
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 8f17ba7d36dee16405b259047f3663c088757ba6..20eff088ccdcb1176ed9db7015a9fbdc46bb0959 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -1069,7 +1069,7 @@ fn prepare_with(
+         _ => param_json,
+     };
+     let param_json = match &request.delta {
+-        Some(base) => {
++        Some(base) if !base.same => {
+             if !request.kraken || request.image_mode != crate::ImageMode::PlaintextNoAuth {
+                 return format_err("a patch's target is built as a plaintext Kraken package only");
+             }
+@@ -1081,7 +1081,7 @@ fn prepare_with(
+                 },
+             )?
+         }
+-        None => param_json,
++        _ => param_json,
+     };
+     if let Some(entry) = files.iter_mut().find(|f| f.path == PARAM_JSON) {
+         entry.size = param_json.len() as u64;
+@@ -1195,7 +1195,7 @@ fn prepare_with(
+                 if !request.kraken {
+                     Err("the build is not Kraken-compressed".to_string())
+                 } else if request.delta.is_some() {
+-                    Err("an update keeps its base's layout".to_string())
++                    Err("a base package's layout is kept".to_string())
+                 } else if mapped == 0 || mapped < total - total / 10 {
+                     Err(format!(
+                         "its file map places {}% of the game's bytes, not 90%",
+diff --git a/ps5upload-fpkg/src/delta.rs b/ps5upload-fpkg/src/delta.rs
+index 3059f8a2afa9841425375b978c9b0b19d6a07a39..f11bb0e0a86bffee69e8fc307eed36b5367c7a0a 100644
+--- a/ps5upload-fpkg/src/delta.rs
++++ b/ps5upload-fpkg/src/delta.rs
+@@ -66,6 +66,9 @@ pub struct DeltaBase {
+     /// A plain full rebuild: nothing of the base image kept, only the patch's container entries
+     /// and versions (any plaintext base; the patch carries every block that shifted).
+     pub rebuild: bool,
++    /// Not an update: the same game packaged again, its stored image kept and only what goes
++    /// around it made anew. No version, flag or container entry of a patch.
++    pub same: bool,
+ }
+ 
+ impl std::fmt::Debug for DeltaBase {
+@@ -552,6 +555,7 @@ mod tests {
+                 Ok(Vec::new())
+             }),
+             rebuild: false,
++            same: false,
+         };
+         tweak(&mut base);
+         let rebuild = base.rebuild;
+diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
+index ba74d900d99fb58d5ecad02174e7aca0db5eac7d..3568b1b9a493c4d70dc02595af949633011cbca4 100644
+--- a/ps5upload-fpkg/src/stream.rs
++++ b/ps5upload-fpkg/src/stream.rs
+@@ -618,7 +618,9 @@ pub fn write_package(
+         )?,
+     };
+     let delta_extras;
+-    let extras = match request.delta {
++    // What makes an update of it, if it is one.
++    let update = request.delta.filter(|(base, _)| !base.same);
++    let extras = match update {
+         Some((base, _)) => {
+             let more = (base.cnt_extras)(&crate::delta::TargetFacts {
+                 fih: &fih,
+@@ -648,12 +650,12 @@ pub fn write_package(
+         passcode: request.passcode,
+         content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
+         drm_type: request.drm_type,
+-        content_flags: match request.delta {
++        content_flags: match update {
+             Some((base, _)) => base.content_flags,
+             None => cnt_write::content_class(&request.param_json, plan.has_eboot()).1,
+         },
+         inner_size,
+-        origin: request.delta.map(|(base, _)| base.origin),
++        origin: update.map(|(base, _)| base.origin),
+         own_layout: own.is_some(),
+     })?;
+     out.seek(SeekFrom::Start(cnt_offset))?;

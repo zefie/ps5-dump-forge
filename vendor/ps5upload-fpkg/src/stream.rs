@@ -618,7 +618,9 @@ pub fn write_package(
         )?,
     };
     let delta_extras;
-    let extras = match request.delta {
+    // What makes an update of it, if it is one.
+    let update = request.delta.filter(|(base, _)| !base.same);
+    let extras = match update {
         Some((base, _)) => {
             let more = (base.cnt_extras)(&crate::delta::TargetFacts {
                 fih: &fih,
@@ -648,12 +650,12 @@ pub fn write_package(
         passcode: request.passcode,
         content_type: cnt_write::content_class(&request.param_json, plan.has_eboot()).0,
         drm_type: request.drm_type,
-        content_flags: match request.delta {
+        content_flags: match update {
             Some((base, _)) => base.content_flags,
             None => cnt_write::content_class(&request.param_json, plan.has_eboot()).1,
         },
         inner_size,
-        origin: request.delta.map(|(base, _)| base.origin),
+        origin: update.map(|(base, _)| base.origin),
         own_layout: own.is_some(),
     })?;
     out.seek(SeekFrom::Start(cnt_offset))?;
