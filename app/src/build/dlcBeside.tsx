@@ -16,7 +16,7 @@ export const dlcBesideStep = defineStep<object>({
   titleFor: (c) => (c.ins?.additional_content ? msg().build.dlcOthersTitle : null),
   initial: {},
   // An add-on package goes with an installed game.
-  available: (c) => c.format === "pkg" && !c.ins?.patch && !!c.ins?.dlc_beside?.length,
+  available: (c) => c.format === "pkg" && !c.apart && !c.ins?.patch && !!c.ins?.dlc_beside?.length,
   Body: function Body({ ctx }) {
     const t = useMessages().build;
     const { buildDlc, dlcFriendlyNames } = usePrefs();

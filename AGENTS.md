@@ -167,7 +167,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   exe renamed to `<exe>.old`, removed on a later run).
   `convert --entitlement-key <32 hex>` sends `ConvertRequest.entitlement_key` (additional content to `.pkg`).
   `convert --languages <en-US,...>` sends `playgo_languages`, `--keep-data` `keep_data` (a PS5 game's `.pkg` rebuilt around its compressed image, in minutes:
-  for tests; not one with the game's own PlayGo layout). `ps4-update <update folder> <game.pkg> [dir]` and `dlc-licence <content id> <title> [dir]` write PS4 packages (core `ps4_parts`); `dlc-licence` with a `PPSA` id writes a PS5 one, `ps5_parts::licence`, the content of a `[PSAL]` entry.
+  for tests; not one with the game's own PlayGo layout). Build makes a PS4 update a package of its own with `ConvertRequest::update_for` (`app/src/build/ps4Apart.tsx`), through the normal PS4 job. `ps4-update <update folder> <game.pkg> [dir]` and `dlc-licence <content id> <title> [dir]` write PS4 packages (core `ps4_parts`); `dlc-licence` with a `PPSA` id writes a PS5 one, `ps5_parts::licence`, the content of a `[PSAL]` entry.
   `convert --dlc <content id>...` (repeatable) sends `ConvertRequest.dlc`, `-o` the folder (default: the game's).
   `convert --restore-metadata` sends `ConvertRequest.restore_metadata`; `edit --restore-metadata [--metadata-url U]
   [--original-runtime]` sends `ConvertRequest.recover_metadata` (alone or with other changes).

@@ -99,6 +99,9 @@ export function useNaming(): string {
 /** A DLC's code name, a template core takes but Settings doesn't offer. */
 const CODE_NAME = "{content_id}";
 
+/** The naming with the version in it, as the dumper names an update's package. */
+export const withVersion = (naming: string) => (naming.includes("{version}") ? naming : `${naming}-[v{version}]`);
+
 /** A job's output: a generated or typed name in a folder that starts as the source's; calls right after a change pass the new values. */
 export function useOutput(
   format: Format,
@@ -127,6 +130,8 @@ export function useOutput(
   packRef.current = pack;
   // The source is additional content: named by Build's DLC names switch, not by Settings' template.
   const dlcRef = useRef(false);
+  // The source is a PS4 update that gets a package of its own: its version tells it from the game's.
+  const apartRef = useRef(false);
 
   // The last source and target named: named again when the naming changes.
   const lastNamed = useRef<{ src: string; fmt: Format } | null>(null);
@@ -136,7 +141,7 @@ export function useOutput(
   jobsNow.current = jobs;
   const refresh = async (src: string, fmt: Format, gen = generate, taken = running(jobsNow.current)) => {
     lastNamed.current = { src, fmt };
-    const byTemplate = dlcRef.current ? (getPrefs().dlcFriendlyNames ? null : CODE_NAME) : template(getNaming());
+    const byTemplate = dlcRef.current ? (getPrefs().dlcFriendlyNames ? null : CODE_NAME) : apartRef.current ? withVersion(getNaming()) : template(getNaming());
     const seq = ++outputSeq.current;
     setFailed(false);
     try {
@@ -211,12 +216,17 @@ export function useOutput(
       // Named by the caller next: not a change of naming.
       namingSeen.current = dlc ? `dlc ${getPrefs().dlcFriendlyNames}` : getNaming();
     },
+    /** Whether the output is a PS4 update's own package; before `opened` or `retarget`. */
+    setApart(apart: boolean) {
+      apartRef.current = apart;
+    },
     reset(src: string, fmt: Format | null) {
       choiceSeq.current++;
       outputSeq.current++;
       password.current = null;
       lastNamed.current = null;
       dlcRef.current = false;
+      apartRef.current = false;
       namingSeen.current = getNaming();
       outDir.current = getPrefs().defaultOutputDir || sourceDir(src);
       setOutput("");

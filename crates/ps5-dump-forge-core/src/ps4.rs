@@ -15,9 +15,10 @@ use crate::jobs::Ctx;
 use crate::preflight::{self, GameInfo};
 use crate::{ConvertRequest, Format, JobReport, KrakenLevel};
 
-pub(crate) const UPDATE_ALONE: &str = "a PS4 update holds only the files it changed: merge it into its game (Workbench's Apply patch, or --patch-base <game>); if this folder or image is the whole game with its update installed, say so (Build's switch, or --whole-game)";
+pub(crate) const UPDATE_ALONE: &str = "a PS4 update holds only the files it changed: merge it into its game (Workbench's Apply patch, or --patch-base <game>), or make it a package of its own (Build with its game's .pkg, or ps4-update); if this folder or image is the whole game with its update installed, say so (Build's switch, or --whole-game)";
 pub(crate) const WHOLE_GAME_ONLY: &str = "the whole game with its update installed is converted from a folder, image or archive: not from a .pkg, with a base game, or by another job";
 pub(crate) const WHOLE_GAME_NOT_UPDATE: &str = "the whole game with its update installed is for a PS4 source whose param.sfo says it is an update (CATEGORY gp)";
+pub(crate) const UPDATE_FOR: &str = "a package of its own is made of a PS4 update, for the .pkg of its game on this device, into a .pkg: by no other job";
 pub(crate) const PKG_ONLY_GAME: &str =
     "only a PS4 game, or an add-on's folder, becomes a PS4 package";
 pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on's folder goes into a PS4 .pkg or a folder, its .pkg into a folder only (it reads without its param.sfo)";
@@ -368,7 +369,7 @@ pub(crate) fn open_merged(
 
 pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static str> {
     let pack = req.lz4.is_some() || req.zstd_pack || req.format == Format::Lz4;
-    if kind == Ps4Kind::Patch && req.patch_base.is_none() {
+    if kind == Ps4Kind::Patch && req.patch_base.is_none() && req.update_for.is_none() {
         Some(UPDATE_ALONE)
     } else if kind == Ps4Kind::Addon
         && (pack
@@ -376,7 +377,11 @@ pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static st
             || req.format == Format::Pkg && is_ps4_pkg(&req.source))
     {
         Some(ADDON_FOLDER)
-    } else if req.format == Format::Pkg && kind == Ps4Kind::Patch && req.patch_base.is_none() {
+    } else if req.format == Format::Pkg
+        && kind == Ps4Kind::Patch
+        && req.patch_base.is_none()
+        && req.update_for.is_none()
+    {
         Some(PKG_ONLY_GAME)
     } else if pack
         || req.zstd_unpack
@@ -411,9 +416,13 @@ pub(crate) fn package_check(
     source: &Path,
     tree: &mut dyn SourceTree,
 ) -> (Vec<String>, u64, u64) {
-    let mut findings: Vec<String> = write::refusal(tree).into_iter().collect();
-    // The checks of a folder or image target, on the tree with its param.json.
-    findings.extend(input(kind, source, tree).1);
+    // An update by itself is no game: `update_base` checks it.
+    let mut findings = Vec::new();
+    if kind != Ps4Kind::Patch {
+        findings.extend(write::refusal(tree));
+        // The checks of a folder or image target, on the tree with its param.json.
+        findings.extend(input(kind, source, tree).1);
+    }
     if kind == Ps4Kind::Game && !tree.files().iter().any(|f| f.path == "eboot.bin") {
         findings.push("a PS4 game needs an eboot.bin in its root".into());
     }
@@ -444,7 +453,35 @@ fn expected_size(req: &ConvertRequest, tree: &mut dyn SourceTree, stored: u64) -
         .map_or(stored, |n| n.min(stored))
 }
 
-/// A PS4 game (or a merged one) or an add-on's folder written as a PS4 fake package, read back and compared;
+/// What an update's own package says of `game`, the finished package it goes over, or why it can't be that one's.
+fn update_base(game: &Path, tree: &mut dyn SourceTree) -> Result<write::Base, String> {
+    let shown = game.display();
+    // An update's own package has a game's content type too.
+    if peek(game).is_none_or(|i| i.kind != Ps4Kind::Game) {
+        return Err(format!("{shown} isn't a PS4 game's package"));
+    }
+    let base = write::Base::read(game).map_err(|e| format!("{shown}: {e}"))?;
+    let Some((_, params, _)) = sfo_of(tree) else {
+        return Err("the update has no readable sce_sys/param.sfo".into());
+    };
+    let id = ps4_pkg::sfo_text(&params, "CONTENT_ID").unwrap_or_default();
+    if id != base.content_id {
+        return Err(format!(
+            "the update is for {id}, {shown} is {}",
+            base.content_id
+        ));
+    }
+    let version = ps4_pkg::sfo_text(&params, "APP_VER");
+    let of_game = peek(game).and_then(|i| i.text("APP_VER"));
+    match (of_game, version) {
+        (Some(g), Some(u)) if g >= u => Err(format!(
+            "{shown} is at version {g} already, the update is {u}: choose the game's package made without the update"
+        )),
+        _ => Ok(base),
+    }
+}
+
+/// A PS4 game (or a merged one), an update by itself or an add-on's folder written as a PS4 fake package, read back and compared;
 /// `in_place` (Edit's rebuild) puts it over the source once it verifies.
 pub(crate) fn package(
     kind: Ps4Kind,
@@ -468,6 +505,12 @@ pub(crate) fn package(
     ctx.progress("check", 1, 1);
     let (checks, size, room) = package_check(kind, &req.source, tree.as_mut());
     findings.extend(checks);
+    let base = match req.update_for.as_deref().filter(|_| !in_place) {
+        Some(game) => update_base(game, tree.as_mut())
+            .map_err(|why| findings.push(why))
+            .ok(),
+        None => None,
+    };
     // An edited package may hold files its source never had: asked for as if stored.
     let need = match in_place || !findings.is_empty() {
         true => room,
@@ -507,6 +550,7 @@ pub(crate) fn package(
         &mut file,
         &write::Options {
             zlib_level: zlib_level(req.kraken_level),
+            base,
             ..Default::default()
         },
         // The package stages: writing the image is "compress", hashing it "write".
@@ -718,6 +762,69 @@ mod tests {
         let out = dir.join(format!("{name}.pkg"));
         run(&request(&src, "pkg", &out)).unwrap();
         out
+    }
+
+    #[test]
+    fn an_update_becomes_a_package_of_its_own() {
+        let dir = crate::test_dir("ps4-update-for");
+        let pkg = pkg_of(&dir, "game", "01.00", &files_v1());
+        let src = dir.join("update");
+        let elf = crate::fself::tests::elf;
+        let files = [
+            ("eboot.bin", elf(0xFE10)),
+            ("data/a.bin", data(9, 150_000)),
+            ("data/new.bin", data(11, 80_000)),
+        ];
+        game(&src, "01.02", "gp", &files);
+        let out = dir.join("update.pkg");
+        let mut req = request(&src, "pkg", &out);
+        refused(&req, UPDATE_ALONE);
+        req.update_for = Some(pkg.clone());
+        run(&req).unwrap();
+        assert!(is_update(&out));
+        // Only its own files, signed; and it still goes over that game.
+        let list = crate::inspect_with(&out, None).unwrap();
+        assert!(list.files.iter().all(|f| f.path != "data/b.bin"));
+        assert!(list.files.iter().any(|f| f.path == "data/new.bin"));
+        assert!(list.unsigned.is_empty());
+        let back = dir.join("back");
+        let mut merge = request(&out, "folder", &back);
+        merge.patch_base = Some(pkg.clone());
+        run(&merge).unwrap();
+        let back = tree(&back);
+        assert_eq!(back["data/a.bin"], files[1].1);
+        assert_eq!(back["data/b.bin"], files_v1()[2].1);
+        // From its .pkg too, for the game's package made again.
+        let again = pkg_of(&dir, "again", "01.00", &files_v1());
+        let mut req = request(&out, "pkg", &dir.join("update2.pkg"));
+        req.update_for = Some(again);
+        run(&req).unwrap();
+
+        // Named with its version.
+        let naming = Some("[{title}]-[{title_id}]-[v{version}]");
+        let named =
+            crate::inspect::generated_output(&src, Format::Pkg, &dir, &[], None, None, naming);
+        assert_eq!(
+            named.unwrap(),
+            dir.join("[Test Game]-[CUSA01234]-[v01.02].pkg")
+        );
+
+        let refuse = |source: &Path, format: &str, game: &Path, why: &str| {
+            let out = dir.join("no.pkg");
+            let mut req = request(source, format, &out);
+            req.update_for = Some(game.to_path_buf());
+            refused(&req, why);
+            assert!(!out.exists());
+        };
+        refuse(&src, "folder", &pkg, UPDATE_FOR);
+        refuse(&src, "pkg", &dir.join("game-src"), UPDATE_FOR);
+        refuse(&dir.join("game-src"), "pkg", &pkg, UPDATE_FOR);
+        // The game's package with the update in it already.
+        let merged = pkg_of(&dir, "merged", "01.02", &files_v1());
+        refuse(&src, "pkg", &merged, "is at version 01.02 already");
+        // Another package than a game's.
+        refuse(&src, "pkg", &out, "isn't a PS4 game's package");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A plain ELF fails with CE-100008-9 on the console (#131).

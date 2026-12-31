@@ -11,10 +11,11 @@ import { jobType, type Action, type Job } from "../jobs";
 import { getPrefs, usePrefs } from "../prefs";
 import { inspectSource } from "../password";
 import { useQueueHeld } from "../queueHeld";
-import { useOutput } from "../target";
+import { running, useOutput } from "../target";
 import { backportStep } from "./backport";
 import { dlcBesideStep } from "./dlcBeside";
 import { fromWorkbenchStep } from "./fromWorkbench";
+import { ps4ApartStep } from "./ps4Apart";
 import { ps4UpdateStep, type UpdateState } from "./ps4Update";
 import { asWholeGame, couldBeWhole, ps4WholeStep } from "./ps4Whole";
 import { optionsStep, type OptionsState } from "./options";
@@ -25,7 +26,7 @@ import type { ToolId } from "../workbench/parts";
 import { useCheck, useHandoff, type Handoff } from "../workbench/store";
 
 /** In screen order: a step reads the facts of those before it. */
-const STEPS: AnyStep[] = [ps4WholeStep, fromWorkbenchStep, ps4UpdateStep, packsStep, dlcBesideStep, backportStep, optionsStep];
+const STEPS: AnyStep[] = [ps4WholeStep, ps4ApartStep, fromWorkbenchStep, ps4UpdateStep, packsStep, dlcBesideStep, backportStep, optionsStep];
 
 const KRAKEN_LEVEL: Record<KrakenLevel, number> = { stored: 0, fast: 1, balanced: 2, smallest: 3 };
 
@@ -141,7 +142,9 @@ function baseCtx(source: string | null, sourceIsImage: boolean, ins: Inspection 
     format: "pkg",
     removeBackport: false,
     whole: false,
+    apart: false,
     merging: false,
+    updateLater: false,
     handoff,
   };
 }
@@ -178,7 +181,7 @@ export function Build(props: {
   const bm = useMessages().build;
   const wb = useMessages().workbench;
   const shown = usePeerPath();
-  usePrefs(); // a step's switch kept there (dlcBeside.tsx) changes the summary
+  const { updateApart } = usePrefs(); // a step's switch kept there (dlcBeside.tsx) changes the summary
   const [source, setSource] = useState<string | null>(null);
   const [sourceIsImage, setSourceIsImage] = useState(false);
   const [ins, setIns] = useState<Inspection | null>(null);
@@ -202,18 +205,19 @@ export function Build(props: {
   const check = useCheck(source);
   const { ctx: derived, active } = useMemo(
     () => derive(baseCtx(source, sourceIsImage, ins, handoff), states),
-    [source, sourceIsImage, ins, states, handoff],
+    [source, sourceIsImage, ins, states, handoff, updateApart],
   );
   const out = useOutput(derived.format, props.jobs, setError, derived.packKind, props.active);
   const fmt = derived.format;
   const merge = states[ps4UpdateStep.id] as UpdateState;
-  const update = merge.update;
+  // A package of its own names itself: the output is the game's.
+  const update = derived.updateLater ? null : merge.update;
   const nameSource = update ?? source;
   const ctx: BuildCtx = { ...derived, jobs: props.jobs, out, nameSource, openWorkbench: props.openWorkbench };
 
   // The (format, pack kind) the output was last named for: a change names it again.
   const named = useRef<string | null>(null);
-  const keyOf = (c: DeriveCtx) => `${c.format}|${c.packKind ?? ""}`;
+  const keyOf = (c: DeriveCtx) => `${c.format}|${c.packKind ?? ""}${c.apart ? "|apart" : ""}`;
 
   const setStep = (id: string, patch: object) => {
     setError(null);
@@ -246,6 +250,7 @@ export function Build(props: {
       }
       if (r || name || opened.password !== null) {
         const c = derive(baseCtx(path, isImage, opened.ins), statesNow.current).ctx;
+        out.setApart(c.apart);
         named.current = keyOf(c);
         // A source that changed since may not take the job's target any more: then a fresh name for the one shown.
         if (r && c.format === (statesNow.current[packsStep.id] as PacksState).format) out.restore(r.output, path, c.format, opened.password, c.packKind);
@@ -284,8 +289,9 @@ export function Build(props: {
     const key = keyOf(derived) + (update ? `|${update}` : "");
     if (named.current === key) return;
     named.current = key;
+    out.setApart(derived.apart);
     out.retarget(nameSource, derived.format, derived.packKind);
-  }, [source, ins, derived.format, derived.packKind, update]);
+  }, [source, ins, derived.format, derived.packKind, derived.apart, update]);
 
   // A new Storage selection: the same path as a picker choice (resets the form for it).
   const pickRef = useRef(pickSource);
@@ -361,7 +367,7 @@ export function Build(props: {
   // The source as the steps see it: a whole game behind an update's CATEGORY is no patch.
   const seen = derived.ins;
   const blocks: string[] = seen?.patch
-    ? [couldBeWhole(seen) ? bm.ps4WholeBlocked : t.patchBlocked]
+    ? [couldBeWhole(seen) ? bm.ps4WholeBlocked : seen.ps4_kind ? bm.ps4ApartBlocked : t.patchBlocked]
     : [...hard.map((h) => t.blocked(h, 0)), ...active.flatMap((s) => s.findings?.(ctx, states[s.id]) ?? [])];
   // The source's other findings lead the summary: warnings in warn, news muted.
   const sourceLines: SummaryLine[] = (seen?.patch ? [] : (seen?.findings ?? []))
@@ -495,6 +501,9 @@ export function Build(props: {
     const choice = out.choiceSeq.current;
     const seq = sourceSeq.current;
     try {
+      // Named before anything starts: a name that fails starts nothing.
+      const later: ConvertRequest[] = [];
+      for (const s of active) later.push(...((await s.laterJobs?.(ctx, states[s.id], request, [...running(props.jobs), request.output, ...later.map((r) => r.output)])) ?? []));
       // Before the game's (jobs run in order), so its Delete the source finds them done; one the server won't take
       // starts nothing more (one core refuses at start ends as a failed job, the game's then runs as after a failure).
       const extras = active.flatMap((s) => s.extraJobs?.(ctx, states[s.id], request) ?? []);
@@ -502,6 +511,8 @@ export function Build(props: {
       const waits = queue || extras.length > 0;
       const id = await api.startJob(request);
       props.dispatch({ type: "started", id, request });
+      // After it, as they need its output: without one they fail and say so.
+      for (const next of later) props.dispatch({ type: "started", id: await api.startJob(next), request: next });
       setStarted({ name: (ins && gameTitle(ins.title_names, ins.title_name)) || basename(request.output), waits, focus: seq === sourceSeq.current });
       // Started: the page empties for the next game.
       if (seq === sourceSeq.current) clear(source, true);

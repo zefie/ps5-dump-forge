@@ -384,6 +384,7 @@ fn used_paths(job: JobId, req: &ConvertRequest) -> Vec<PathBuf> {
     };
     let mut paths = vec![req.source.clone()];
     paths.extend(req.patch_base.clone());
+    paths.extend(req.update_for.clone());
     if !req.dlc.is_empty() {
         // A DLC job makes only its packages (and their parts), not the whole output folder.
         for (id, out) in crate::dlc::outputs(req) {

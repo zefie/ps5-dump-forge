@@ -68,6 +68,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         compare: None,
         leave_out: Vec::new(),
         patch_base: None,
+        update_for: None,
         patch_rebuild: false,
         whole_game: false,
         strip_dlc_emu: false,

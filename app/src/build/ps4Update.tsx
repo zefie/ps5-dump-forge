@@ -1,9 +1,13 @@
 // Build's Apply update step: an update, picked or found beside the game, merged into the source (core `patch_base`):
 // a PS4 one (.pkg or folder) into a PS4 .pkg, folder or image, a PS5 one (folder) into a folder or image.
+// Or, for a PS4 FPKG, made a package of its own once the game's is there (core `update_for`; the job after it).
 
 import { useEffect, useRef } from "react";
 
-import { getPrefs } from "../prefs";
+import { getNaming } from "../naming";
+import { getPrefs, setPrefs, usePrefs } from "../prefs";
+import { withVersion } from "../target";
+import { Toggle } from "./fields";
 import { api, errorText, pick, type Inspection } from "../api";
 import { dirname, isNetwork } from "../common";
 import { gameTitle, msg, useMessages } from "../i18n";
@@ -25,6 +29,7 @@ const none: UpdateState = { update: null, info: null, error: null, offered: fals
 function Body({ ctx, state, set }: { ctx: BuildCtx; state: UpdateState; set: (p: Partial<UpdateState>) => void }) {
   const m = useMessages();
   const t = m.build;
+  const { updateApart } = usePrefs();
   const picked = useRef<string | null>(null);
   const choose = async () => {
     const start = dirname(state.update ?? ctx.source!);
@@ -75,6 +80,12 @@ function Body({ ctx, state, set }: { ctx: BuildCtx; state: UpdateState; set: (p:
           {state.found && t.ps4UpdateFound}
         </p>
       )}
+      {state.update && (ctx.merging || ctx.updateLater) && ctx.ins?.ps4_kind === "game" && ctx.format === "pkg" && (
+        <>
+          <Toggle label={t.ps4UpdateApart} checked={updateApart} onChange={(on) => setPrefs({ updateApart: on })} />
+          <p className="muted">{t.ps4UpdateApartHint}</p>
+        </>
+      )}
     </div>
   );
 }
@@ -96,8 +107,33 @@ export const ps4UpdateStep = defineStep<UpdateState>({
   // The job had no update: none is added to it.
   fromRequest: () => ({ ...none, offered: true }),
   Body,
-  request: (c, s, req) => (s.update ? { ...req, source: s.update, patch_base: c.source } : req),
-  summary: (_c, s) => (s.update && s.info ? [{ text: msg().build.ps4UpdateSummary(s.info.version ?? "") }] : []),
+  request: (c, s, req) => (s.update && !c.updateLater ? { ...req, source: s.update, patch_base: c.source } : req),
+  summary: (c, s) => {
+    if (!s.update || !s.info) return [];
+    const t = msg().build;
+    return [{ text: (c.updateLater ? t.ps4UpdateLater : t.ps4UpdateSummary)(s.info.version ?? "") }];
+  },
+  async laterJobs(c, s, req, taken) {
+    if (!s.update || !c.updateLater) return [];
+    const output = await api.generatedOutput(s.update, "pkg", c.out.dir, taken, null, null, withVersion(getNaming()));
+    return [
+      {
+        source: s.update,
+        format: "pkg",
+        output,
+        update_for: req.output,
+        compression_threads: null,
+        inner: null,
+        remove_backport: false,
+        full_verify: req.full_verify,
+        ...(req.verify_sums && { verify_sums: true }),
+        // Once its own package is built.
+        ...(req.delete_source && { delete_source: true }),
+        lz4: null,
+        kraken_level: req.kraken_level,
+      },
+    ];
+  },
   findings(c, s) {
     const m = msg();
     if (!s.update) return [];

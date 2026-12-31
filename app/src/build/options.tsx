@@ -135,7 +135,7 @@ export const optionsStep = defineStep<OptionsState>({
     ...(sums(c, s) ? [{ text: msg().build.sumsChecked, tone: "muted" as const }] : []),
     ...(restores(c, s) ? [{ text: msg().metadata.buildSummary, tone: "muted" as const }] : []),
     ...(deletes(c, s) ? [{ text: msg().build.deleted, tone: "warn" as const }] : []),
-    ...(deletes(c, s) && c.merging ? [{ text: msg().build.deletedUpdate, tone: "warn" as const }] : []),
+    ...(deletes(c, s) && (c.merging || c.updateLater) ? [{ text: msg().build.deletedUpdate, tone: "warn" as const }] : []),
     ...(deletes(c, s) && buildsDlc(c) ? [{ text: msg().build.deletedDlc, tone: "warn" as const }] : []),
     // What no output of a PS4 package keeps.
     ...(deletes(c, s) && c.ins?.ps4_kind && c.ins.kind === "pkg" ? [{ text: msg().build.deletedPs4Pkg, tone: "warn" as const }] : []),

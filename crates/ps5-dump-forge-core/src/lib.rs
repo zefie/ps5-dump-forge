@@ -315,6 +315,11 @@ pub struct ConvertRequest {
     /// image block layout not kept; for A/B on a console), same files and versions.
     #[serde(default)]
     pub patch_rebuild: bool,
+    /// With a PS4 update (folder, image or `.pkg`) as the source and `format: Pkg`: the finished
+    /// `.pkg` of its game, made here without the update. The update becomes a package of its own,
+    /// which goes over that one only.
+    #[serde(default)]
+    pub update_for: Option<PathBuf>,
     /// A PS4 folder or image marked as an update (CATEGORY `gp`) is the whole game with it installed.
     #[serde(default)]
     pub whole_game: bool,

@@ -762,6 +762,19 @@ fn whole_game_refusal(req: &ConvertRequest) -> Option<&'static str> {
     (req.whole_game && other).then_some(crate::ps4::WHOLE_GAME_ONLY)
 }
 
+/// Why `update_for` can't go with this request; the source's CATEGORY is checked once it is open.
+fn update_for_refusal(req: &ConvertRequest) -> Option<&'static str> {
+    let game = req.update_for.as_ref()?;
+    let other = other_modes(req)
+        || req.patch_base.is_some()
+        || req.patch_rebuild
+        || req.whole_game
+        || req.format != Format::Pkg
+        || crate::net::is_network(game)
+        || !crate::ps4::is_ps4_pkg(game);
+    other.then_some(crate::ps4::UPDATE_FOR)
+}
+
 /// Why `patch_base` can't go with this request (a conversion of a local LIH patch only; a
 /// folder over its base, `make_patch`, is `patch_build`'s).
 fn patch_base_refusal(req: &ConvertRequest, make_patch: bool) -> Option<&'static str> {
@@ -870,6 +883,7 @@ pub(crate) fn convert(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobRepo
         && !crate::ps4::is_update(&req.source);
     if let Some(why) = mode_refusal(req)
         .or_else(|| whole_game_refusal(req))
+        .or_else(|| update_for_refusal(req))
         .or_else(|| crate::patch_build::refusal(req, make_patch))
         .or_else(|| patch_base_refusal(req, make_patch))
         .or_else(|| strip_dlc_refusal(req))
@@ -997,6 +1011,7 @@ pub(crate) fn build(
     if kind == Kind::Pkg
         && !rebuild
         && req.patch_base.is_none()
+        && req.update_for.is_none()
         && crate::ps4::is_update(&req.source)
     {
         return Err(preflight_failed(vec![crate::ps4::UPDATE_ALONE.to_string()]));
@@ -1049,6 +1064,7 @@ pub(crate) fn build(
         if req.delete_source && kind != Kind::Folder && req.patch_base.is_none() {
             *ctx.read.borrow_mut() = vec![ReadSource::File(stamp.clone())];
         }
+        let stamp = stamp.with_parts(req.update_for.as_slice())?;
         (source, stamp)
     };
     let mut source = source;
@@ -1082,6 +1098,9 @@ pub(crate) fn build(
     } else {
         ps4
     };
+    if req.update_for.is_some() && ps4 != Some(Ps4Kind::Patch) {
+        return Err(preflight_failed(vec![crate::ps4::UPDATE_FOR.to_string()]));
+    }
     if let Some(k) = ps4
         && let Some(why) = crate::ps4::refusal(req, k)
     {

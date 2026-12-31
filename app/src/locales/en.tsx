@@ -1344,8 +1344,8 @@ const en = {
     systemPickerHint: "Opens this computer's own file dialog when you pick. It can't show paired devices, NAS and other network devices saved in Connect, or bookmarks; for those, Pick also offers the built-in picker.",
     bundled: (version: string) => `${version} (bundled)`,
     replaceAmprEmu: "Replace ampr_emu with ampr-emu-ng",
-    autoMergeUpdate: "Merge the update beside a game",
-    autoMergeUpdateHint: "Build merges a newer update dumped as a folder next to the game you open (…-patch0 beside …-app0). You can remove it on the Apply update step.",
+    autoMergeUpdate: "Use the update beside a game",
+    autoMergeUpdateHint: "Build takes a newer update dumped as a folder next to the game you open (…-patch0 beside …-app0). A PS4 update becomes a package of its own unless you switch that off on the Apply update step; otherwise it is merged into the game. You can remove it there.",
     installedGames: "Show installed games",
     installedGamesHint:
       "Lists installed games (/user/app) beside /data in the pickers and the File explorer, so an installed FPKG's app.pkg can be a Build or Edit source. Read only: nothing there is changed or deleted. A retail game can't be read.",
@@ -1490,7 +1490,16 @@ const en = {
     ps4WholeTitle: "Game dumped with its update",
     ps4WholeSwitch: "This is the whole game, with its update installed",
     ps4WholeHint: "Turn this on only if the source holds the whole game: an update on its own is much smaller than the game.",
-    ps4WholeBlocked: "Can’t build: this is marked as a PS4 update. If it is the whole game with its update installed, turn on the switch above; otherwise open it in Edit to extract its files.",
+    ps4WholeBlocked: "Can’t build: this is marked as a PS4 update. If it is the whole game with its update installed, turn on the switch above; otherwise open it in Edit to extract its files. To make the update a package of its own, choose its game’s .pkg above.",
+    // ps4Apart.tsx
+    ps4ApartTitle: "Separate update package",
+    ps4ApartNone: "No game package chosen: pick one to make this update a package of its own.",
+    ps4ApartPick: "The game’s own PS4 .pkg, without the update",
+    ps4ApartHint: "Pick the game’s finished .pkg, made here from its folder without the update. The update installs over that package only, so keep the two together.",
+    ps4ApartSummary: (version: string) => `Makes update ${version} a package of its own: install the game’s package first, then this one.`,
+    ps4ApartNotGame: "That isn’t the .pkg of a PS4 game.",
+    ps4ApartHasIt: (version: string) => `That package is at version ${version} already, so the update is in it: choose the game’s package made without it.`,
+    ps4ApartBlocked: "Can’t build: this is a PS4 update. Choose its game’s .pkg above to make it a package of its own, or open the game instead and apply the update to it.",
     // ps4Update.tsx
     dlcBesideTitle: "DLC beside the game",
     dlcOthersTitle: "Other DLC in the same folder",
@@ -1505,6 +1514,9 @@ const en = {
     ps4UpdateLine: (title: string, version: string) => `${title} · ${version}`,
     ps4UpdateNotUpdate: "That package isn't a PS4 update.",
     ps4UpdateSummary: (version: string) => `Merges update ${version} into the game: the output is the game at ${version}.`,
+    ps4UpdateApart: "Make the update a package of its own",
+    ps4UpdateApartHint: "The game’s package is built without the update, then the update’s beside it: install the game first, then the update. Off: the update is merged into the game.",
+    ps4UpdateLater: (version: string) => `Builds update ${version} as a package of its own after the game’s: install it over that package.`,
     // packs.tsx and fields.tsx; `engine` is "zstd" or "LZ4"
     packsTitle: "Target",
     packs: "Packs",

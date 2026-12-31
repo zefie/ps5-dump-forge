@@ -20,8 +20,10 @@ export type Prefs = {
   /** Replace a game's ampr_emu with the bundled ampr-emu-ng: sent with every Build request as
    * `replace_ampr_emu` (PLAN.md D1). */
   replaceAmprEmu: boolean;
-  /** Build merges a newer update folder found beside the game opened (`Inspection.update_beside`). */
+  /** Build takes a newer update folder found beside the game opened (`Inspection.update_beside`): merged, or see `updateApart`. */
   autoMergeUpdate: boolean;
+  /** A PS4 game's update becomes an FPKG of its own, built after the game's, not merged into it. */
+  updateApart: boolean;
   /** Build packages the DLC folders beside a game too (`Inspection.dlc_beside`). */
   buildDlc: boolean;
   /** DLC packages named `[title]-[title id]`; off: by their content id (the code name). */
@@ -39,7 +41,7 @@ export type Prefs = {
 };
 
 const KEY = "forge.ui";
-const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, showPacks: false, replaceAmprEmu: true, autoMergeUpdate: true, buildDlc: true, dlcFriendlyNames: false, installedGames: false, defaultOutputDir: "", lastSourceDir: "", systemPicker: false };
+const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, showPacks: false, replaceAmprEmu: true, autoMergeUpdate: true, updateApart: true, buildDlc: true, dlcFriendlyNames: false, installedGames: false, defaultOutputDir: "", lastSourceDir: "", systemPicker: false };
 
 function load(): Prefs {
   try {
@@ -52,6 +54,7 @@ function load(): Prefs {
       showPacks: v.showPacks === true,
       replaceAmprEmu: v.replaceAmprEmu !== false,
       autoMergeUpdate: v.autoMergeUpdate !== false,
+      updateApart: v.updateApart !== false,
       buildDlc: v.buildDlc !== false,
       dlcFriendlyNames: v.dlcFriendlyNames === true,
       installedGames: v.installedGames === true,

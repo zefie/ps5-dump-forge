@@ -32,8 +32,12 @@ export interface DeriveCtx {
   removeBackport: boolean;
   /** The source is marked as an update but taken as the whole game (ps4Whole.tsx). */
   whole: boolean;
+  /** The source is a PS4 update that becomes a package of its own (ps4Apart.tsx). */
+  apart: boolean;
   /** An update is merged into the source: the request's source is the update. */
   merging: boolean;
+  /** The update picked for the source becomes a package of its own, built after the game's (ps4Update.tsx); not `merging` then. */
+  updateLater: boolean;
   /** What Workbench's Languages sent for this source. */
   handoff: Handoff | null;
 }
@@ -78,6 +82,8 @@ export interface BuildStep<S> {
   findings?(ctx: BuildCtx, state: S): string[];
   /** More jobs queued before the game's (`req`, the finished request), which then runs last. */
   extraJobs?(ctx: BuildCtx, state: S, req: ConvertRequest): ConvertRequest[];
+  /** Jobs queued after the game's (`req`), which need what it makes. `taken`: outputs already spoken for. */
+  laterJobs?(ctx: BuildCtx, state: S, req: ConvertRequest, taken: string[]): Promise<ConvertRequest[]>;
 }
 
 export function defineStep<S>(s: BuildStep<S>): BuildStep<S> {
