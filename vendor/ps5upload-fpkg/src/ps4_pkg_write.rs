@@ -2540,6 +2540,10 @@ fn write_phase(
             }
             if let Some(rel) = rel.filter(|_| !w.addon) {
                 let name = format!("{rel}{name}");
+                // Made anew: the chunk table of the package this update belongs to.
+                if w.update && entry_id_for_path(&name) == Some(0x1008) {
+                    continue;
+                }
                 let changes = |id: &u32| w.update && (0x1260..0x1280).contains(id);
                 if let Some(id) =
                     trophy_entry(&name).or_else(|| entry_id_for_path(&name).filter(changes))
@@ -3438,10 +3442,14 @@ pub fn read_back(
     if got != want {
         let missing = want.iter().find(|w| !got.contains(w));
         let extra = got.iter().find(|g| !want.contains(g));
+        let twice = want.windows(2).find(|w| w[0].0 == w[1].0);
         return format_err(match (missing, extra) {
             (Some((p, s)), _) => format!("the package read back without {p} ({s} bytes)"),
             (_, Some((p, s))) => format!("the package read back with {p} ({s} bytes), not written"),
-            _ => "the package read back with other files than were written".to_string(),
+            _ => match twice {
+                Some(w) => format!("the package has {} twice", w[0].0),
+                None => "the package read back with other files than were written".to_string(),
+            },
         });
     }
     let mut empty: Vec<String> = SourceTree::empty_dirs(&p)
@@ -3862,6 +3870,8 @@ mod tests {
                 "sce_sys/changeinfo/changeinfo.xml",
                 b"<changeinfo/>".to_vec(),
             ),
+            // The game's chunk table as Sony's update has it: ours names our package's.
+            ("sce_sys/app/playgo-chunk.dat", vec![4; 416]),
             ("sce_sys/trophy/trophy00.trp", b"more trophies".to_vec()),
             ("eboot.bin", vec![3; 100_000]),
         ] {

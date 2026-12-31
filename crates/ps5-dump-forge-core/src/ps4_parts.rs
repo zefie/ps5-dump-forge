@@ -719,6 +719,7 @@ mod tests {
             "01.02"
         );
         // The update as a package of its own, over that of the game.
+        put(&halves[1].loose, "sce_sys/app/playgo-chunk.dat", &[4; 416]);
         for h in &halves {
             put(&h.loose, "eboot.bin", &locked(5000));
         }

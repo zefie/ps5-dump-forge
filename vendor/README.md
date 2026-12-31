@@ -79,6 +79,7 @@ covered the UFS2 extractor, which Forge doesn't use). Those were dropped, not re
 | `0044-ps4-licence-package.patch` | `ps4_pkg_write::write_licence` (and `license::ps4_license_al`): the package of a PS4 DLC without files, content type AL (0x1C), byte for byte what LibOrbisPkg 6434772 makes of the same `param.sfo` (pinned by a test). The container's digests and signature moved to `seal`, which both writers use; a game's bytes are as before. |
 | `0045-ps4-update-package.patch` | `ps4_pkg_write` makes PS4 update packages (content type 0x1A with the patch flags, `Base`): laid out as Sony's, with the content and game digests of the game package it belongs to, so it is made for that one package. Read from real updates; not yet installed on a console. |
 | `0046-keep-data.patch` | `DeltaBase.same`: a package is built again around its own stored image, without a patch's version, flags or container entries (`ConvertRequest.keep_data`). |
+| `0047-ps4-update-chunk-table.patch` | An update folder's own `sce_sys/app/playgo-chunk.dat` (every Sony update has one) is left out: the writer makes that entry from the game package, and the folder's went into the image as well, so the package failed its read-back. That check names a file that is there twice. |
 
 
 drakmor's `ampr_emu` runtime is no longer vendored or embedded: `ps5-dump-forge-lz4` still recognises its builds in a game folder (`runtime::classify` by pinned SHA-256, `runtime::version_of`), and `scripts/check-lz4.sh` takes its 0.4.2.1 source archive from `AMPR_EMU_SRC`.
