@@ -752,6 +752,9 @@ struct PfsProps {
     time: i64,
     ekpfs: [u8; 32],
     seed: [u8; 16],
+    /// Signature blocks for files of at least this many bytes: where the data starts then does not
+    /// depend on how long it gets.
+    room: u64,
 }
 
 /// A planned image (`PfsBuilder` up to `CalculatePfsSize`).
@@ -1202,7 +1205,7 @@ impl Pfs {
                          than about 200 GiB",
                     );
                 }
-                self.ndblock += indirect_blocks(size);
+                self.ndblock += indirect_blocks(if n.dir { size } else { size.max(self.p.room) });
             }
 
             for i in 0..self.all_nodes.len() {
@@ -1514,11 +1517,12 @@ impl Pfs {
 
 /// `PFSCWriter`: a version-6 header whose block table points at the payload stored as it is;
 /// the header is a multiple of 64 KiB.
-fn pfsc_header(payload: u64) -> Vec<u8> {
+/// `room`: at least this long, for data that was placed before its size was known.
+fn pfsc_header(payload: u64, room: u64) -> Vec<u8> {
     let blocks = payload.div_ceil(BS);
     let table = 8 + blocks as i64 * 8;
     let extra = (table - 0xFC00 + 0xFFFF) / 0x10000; // C# division, toward zero
-    let header = 0x10000 + if extra > 0 { extra as u64 * BS } else { 0 };
+    let header = (0x10000 + if extra > 0 { extra as u64 * BS } else { 0 }).max(room);
     let mut out = vec![0u8; header as usize];
     out[..4].copy_from_slice(b"PFSC");
     put32(&mut out, 8, 6);
@@ -1580,6 +1584,8 @@ struct InnerImage<'a> {
     hashes: Hashes,
     /// Where [`compress`] wrote its blocks, and their length.
     stash: Option<(u64, u64)>,
+    /// They are in place already, but the first so many: each outer block's signature.
+    sealed: Option<(u64, Vec<[u8; 32]>)>,
 }
 
 impl InnerImage<'_> {
@@ -1745,7 +1751,10 @@ pub struct Written {
 pub struct Stash {
     pub time: i64,
     pub zlib_level: u32,
-    /// Where the blocks start in the package's file.
+    room: Room,
+    /// Where the blocks start in the package's file. They are where they stay, signed and
+    /// encrypted; before them, from the file's start on, are their signatures and then what is
+    /// left of the last one, plain.
     at: u64,
     first_late: u64,
     /// Each block's start in the data, then the data's length.
@@ -1756,13 +1765,99 @@ pub struct Stash {
     pub late: BTreeMap<String, u64>,
 }
 
-/// Room before a [`Stash`] beyond what the package is planned to need there.
-const STASH_ROOM: u64 = 8 << 20;
+/// What is kept free before the image's data for tables whose length [`finish`] only knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Room {
+    /// The container: where the outer image starts.
+    body: u64,
+    /// The PFSC header.
+    header: u64,
+    /// `pfs_image.dat` at its longest, for the blocks with its signatures.
+    file: u64,
+}
+
+/// More than the container is planned to need, for entries that change.
+const BODY_ROOM: u64 = 0x80000;
+
+/// The outer image's keys: to encrypt a sector, and to sign a block.
+fn outer_keys(ekpfs: &[u8; 32], seed: &[u8; 16]) -> (Xts, [u8; 32]) {
+    let mut message = [0u8; 20];
+    message[4..].copy_from_slice(seed);
+    message[0] = 2;
+    let sign = hmac_sha256(ekpfs, &[&message]);
+    message[0] = 1;
+    let enc = hmac_sha256(ekpfs, &[&message]);
+    let mut keys = XtsKeys {
+        tweak: [0; 16],
+        data: [0; 16],
+    };
+    keys.tweak.copy_from_slice(&enc[..16]);
+    keys.data.copy_from_slice(&enc[16..]);
+    (Xts::new(&keys), sign)
+}
+
+fn encrypt_block(xts: &Xts, block: u64, data: &mut [u8]) {
+    for (s, sector) in data.chunks_mut(SECTOR as usize).enumerate() {
+        xts.encrypt(block * (BS / SECTOR) + s as u64, sector);
+    }
+}
+
+/// Writes the image's data where it stays, signed and encrypted, as it is compressed.
+struct Sealer {
+    xts: Xts,
+    sign: [u8; 32],
+    /// Of the first block: its place in the package's file, and its number in the outer image.
+    at: u64,
+    block: u64,
+    sigs: Vec<[u8; 32]>,
+    /// Less than a block.
+    rest: Vec<u8>,
+}
+
+impl Sealer {
+    fn len(&self) -> u64 {
+        self.sigs.len() as u64 * BS + self.rest.len() as u64
+    }
+
+    fn push(&mut self, out: &mut File, data: &[u8]) -> Result<()> {
+        self.rest.extend_from_slice(data);
+        let whole = self.rest.len() / BS as usize * BS as usize;
+        if whole == 0 {
+            return Ok(());
+        }
+        let rest = self.rest.split_off(whole);
+        let mut full = std::mem::replace(&mut self.rest, rest);
+        let done = self.sigs.len() as u64;
+        let slots: Vec<std::sync::Mutex<[u8; 32]>> = (0..whole / BS as usize)
+            .map(|_| std::sync::Mutex::new([0; 32]))
+            .collect();
+        each_block(&mut full, &|k, block| {
+            let d = hmac_sha256(&self.sign, &[block]);
+            encrypt_block(&self.xts, self.block + done + k as u64, block);
+            if let Ok(mut slot) = slots[k].lock() {
+                *slot = d;
+            }
+        });
+        write_at(out, self.at + done * BS, &full)?;
+        (self.sigs).extend(
+            slots
+                .into_iter()
+                .map(|s| s.into_inner().unwrap_or_default()),
+        );
+        Ok(())
+    }
+
+    /// The last block, filled up with zeros.
+    fn end(&mut self, out: &mut File) -> Result<()> {
+        let fill = self.rest.len().next_multiple_of(BS as usize) - self.rest.len();
+        self.push(out, &vec![0; fill])
+    }
+}
 
 enum Phase<'a> {
     Whole,
     Begin(&'a BTreeMap<String, u64>),
-    /// Called last before the stash is overwritten, from where on it can't be used again.
+    /// Called last before what the stash needs is overwritten.
     Finish(&'a Stash, &'a mut dyn FnMut() -> Result<()>),
 }
 
@@ -2679,10 +2774,15 @@ fn write_phase(
             time,
             ekpfs: [0; 32],
             seed: [0; 16],
+            room: 0,
         },
     )?;
     let inner_size = inner.size();
-    let mut pfsc = pfsc_header(inner_size);
+    let sealed = match &phase {
+        Phase::Finish(s, _) => Some(s.room),
+        _ => None,
+    };
+    let mut pfsc = pfsc_header(inner_size, sealed.map_or(0, |r| r.header));
     let mut image = InnerImage {
         pfs: &inner,
         meta: inner.metadata(),
@@ -2693,6 +2793,7 @@ fn write_phase(
             open: None,
         },
         stash: None,
+        sealed: None,
     };
 
     // The entries, in body order.
@@ -2805,6 +2906,7 @@ fn write_phase(
                 time,
                 ekpfs,
                 seed: [0; 16],
+                room: sealed.map_or(0, |r| r.file),
             },
         )?;
         let pfs_size = outer.size();
@@ -2883,6 +2985,12 @@ fn write_phase(
             header.body_size = align(BODY_OFFSET + body, 0x80000) - BODY_OFFSET;
             header.main_ent_data_size =
                 (2048 + 256 + entries[K_GENERAL].data.len() + count * 32 + count * 32) as u32;
+            if let Some(room) = sealed {
+                if BODY_OFFSET + header.body_size > room.body {
+                    return format_err("the package's tables outgrew the room kept for them");
+                }
+                header.body_size = room.body - BODY_OFFSET;
+            }
             header.pfs_offset = BODY_OFFSET + header.body_size;
             header.pfs_size = pfs_size;
             header.package_size = header.body_size + BODY_OFFSET + pfs_size;
@@ -2909,15 +3017,32 @@ fn write_phase(
             _ if options.zlib_level == 0 => {}
             // No `set_len`: the drive would hold room for every block stored until the end.
             None => {
-                let (mut at, mut offsets) = (data_at, vec![0]);
+                let (at, mut offsets) = (data_at, vec![0]);
                 let (mut blocks, mut of) = (0..inner_size / BS, 2 * inner_size);
+                let mut room = Room {
+                    body: 0,
+                    header: pfsc.len() as u64,
+                    file: pfsc_size,
+                };
+                let mut sealer = None;
+                let (xts, sign) = outer_keys(&ekpfs, &[0; 16]);
+                let mut started = Sealer {
+                    xts,
+                    sign,
+                    at,
+                    block: outer.file_start[0] + pfsc.len() as u64 / BS,
+                    sigs: Vec::new(),
+                    rest: Vec::new(),
+                };
                 // Only the header and the inodes say how long the late files are.
                 let head = 1 + inner.dinode_block_count;
                 let mut stored = 0;
                 match &phase {
                     Phase::Whole => {}
                     Phase::Begin(_) => {
-                        at += STASH_ROOM;
+                        room.body = header.pfs_offset + BODY_ROOM;
+                        started.at += BODY_ROOM;
+                        sealer = Some(started);
                         blocks.end = inner.first_late;
                         of = blocks.end * BS;
                         stored = head;
@@ -2950,24 +3075,53 @@ fn write_phase(
                         {
                             return format_err("the game isn't the one the package was begun with");
                         }
-                        (at, offsets) = (s.at, s.offsets.clone());
+                        if at != s.at {
+                            return format_err("the package's data is not where it belongs");
+                        }
+                        offsets = s.offsets.clone();
                         blocks.start = s.first_late;
+                        of = (blocks.end - blocks.start) * BS;
+                        let len = offsets[offsets.len() - 1];
+                        let mut kept = vec![0u8; (len / BS * 32 + len % BS) as usize];
+                        read_at(out, 0, &mut kept)?;
+                        let (sigs, rest) = kept.split_at((len / BS * 32) as usize);
+                        started.sigs = (sigs.chunks(32))
+                            .map(|s| s.try_into().expect("32 bytes"))
+                            .collect();
+                        started.rest = rest.to_vec();
+                        sealer = Some(started);
                     }
                 }
+                let before = match sealer {
+                    Some(_) => blocks.start * BS,
+                    None => 0,
+                };
                 compress(
                     &mut image,
-                    out,
-                    at,
+                    &mut |at_data, data| match &mut sealer {
+                        Some(s) => s.push(out, data),
+                        None => write_at(out, at + at_data, data),
+                    },
                     blocks,
                     stored,
                     &mut offsets,
                     options.zlib_level,
-                    &mut |done| progress(Step::Write, done, of),
+                    &mut |done| progress(Step::Write, done - before, of),
                     cancel,
                 )?;
                 match &mut phase {
                     Phase::Whole => {}
                     Phase::Begin(late) => {
+                        let Some(sealer) = sealer else {
+                            return format_err("nothing was packed");
+                        };
+                        debug_assert_eq!(sealer.len(), offsets[offsets.len() - 1]);
+                        let mut kept: Vec<u8> = sealer.sigs.concat();
+                        kept.extend_from_slice(&sealer.rest);
+                        if kept.len() as u64 > sealer.at {
+                            return format_err("no room for the signatures before the data");
+                        }
+                        write_at(out, 0, &kept)?;
                         out.sync_all()?;
                         let files = (inner.tree.files.iter().enumerate())
                             .filter(|(_, file)| !file.late)
@@ -2988,18 +3142,20 @@ fn write_phase(
                         return Ok(Made::Stash(Stash {
                             time,
                             zlib_level: options.zlib_level,
-                            at,
+                            room,
+                            at: sealer.at,
                             first_late: inner.first_late,
                             offsets,
                             files,
                             late: (*late).clone(),
                         }));
                     }
-                    // `begin` left these blocks as they are, at 64 KiB each. Written before
-                    // `commit`, but every `finish` writes them.
+                    // Behind what `begin` wrote: that is as it was until `commit`.
                     Phase::Finish(..) => {
-                        for b in 0..head {
-                            write_at(out, at + b * BS, &image.meta[&b])?;
+                        if let Some(mut s) = sealer {
+                            s.end(out)?;
+                            // Those of the image's own tables are written with the header.
+                            image.sealed = Some((head, s.sigs));
                         }
                     }
                 }
@@ -3011,6 +3167,9 @@ fn write_phase(
                 pfsc_size = header + len;
                 image.stash = Some((at, len));
                 continue;
+            }
+            Some((at, _)) if image.sealed.is_some() && data_at != at => {
+                return format_err("the package's data is not where it belongs")
             }
             // ponytail: a stash that grew past where it was written fails here; re-run with `stored`.
             Some((at, _)) if data_at > at => {
@@ -3029,7 +3188,7 @@ fn write_phase(
     if image.stash.is_none() {
         out.set_len(header.package_size)?;
     }
-    write_outer(
+    let signed = write_outer(
         &outer,
         out,
         header.pfs_offset,
@@ -3038,6 +3197,7 @@ fn write_phase(
         // One scale across both passes: the compress pass is the first half.
         &mut |done| match options.zlib_level {
             0 => progress(Step::Write, done, pfsc_size),
+            _ if matches!(phase, Phase::Finish(..)) => {}
             _ => {
                 let part =
                     (u128::from(done) * u128::from(inner_size)) / u128::from(pfsc_size.max(1));
@@ -3056,6 +3216,10 @@ fn write_phase(
         let mut chunks = (!addon).then(|| &mut entries[K_CHUNK_SHA].data);
         let mut buf = vec![0u8; BATCH * BS as usize];
         let mut done = 0u64;
+        // What was not just written is looked at too: every block of the image as it was signed.
+        let (xts, sign) = outer_keys(&ekpfs, &[0; 16]);
+        let start = outer.file_start[0];
+        let damaged = AtomicBool::new(false);
         progress(Step::Hash, 0, pfs_size);
         while done < pfs_size {
             if workshop::checkpoint(cancel) {
@@ -3068,6 +3232,8 @@ fn write_phase(
             }
             let first = (header.pfs_offset + done) / BS;
             let blocks = n / BS as usize;
+            whole.update(&buf[..n]);
+            let number = done / BS;
             let mut digests = vec![[0u8; 4]; blocks];
             {
                 let slots: Vec<std::sync::Mutex<[u8; 4]>> =
@@ -3076,6 +3242,17 @@ fn write_phase(
                     let d = sha256(block);
                     if let Ok(mut s) = slots[k].lock() {
                         s.copy_from_slice(&d[..4]);
+                    }
+                    let b = number + k as u64;
+                    let Some(sig) = b.checked_sub(start).and_then(|i| signed.get(i as usize))
+                    else {
+                        return;
+                    };
+                    for (s, sector) in block.chunks_mut(SECTOR as usize).enumerate() {
+                        xts.decrypt(b * (BS / SECTOR) + s as u64, sector);
+                    }
+                    if hmac_sha256(&sign, &[block]) != *sig {
+                        damaged.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                 });
                 for (k, s) in slots.into_iter().enumerate() {
@@ -3089,7 +3266,11 @@ fn write_phase(
                 let at = ((first + k as u64) * 4) as usize;
                 chunks[at..at + 4].copy_from_slice(d);
             }
-            whole.update(&buf[..n]);
+            if damaged.load(std::sync::atomic::Ordering::Relaxed) {
+                return format_err(
+                    "the drive gave back other data than was written: the package is damaged",
+                );
+            }
             done += n as u64;
             progress(Step::Hash, done, pfs_size);
         }
@@ -3200,7 +3381,8 @@ fn write_phase(
 }
 
 /// The outer image (signed and encrypted) at `offset` of `out`: its one file is `pfsc` then
-/// the inner image's blocks, or its `stash`.
+/// the inner image's blocks, or its `stash`; what is `sealed` is there. Returns each of the
+/// file's blocks' signatures when some were.
 fn write_outer(
     m: &Pfs,
     out: &mut File,
@@ -3209,7 +3391,7 @@ fn write_outer(
     inner: &mut InnerImage,
     progress: &mut dyn FnMut(u64),
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> Result<Vec<[u8; 32]>> {
     let bs = BS;
     let mut meta = m.metadata();
     // Indirect blocks are metadata too (they get the data blocks' signatures).
@@ -3217,25 +3399,10 @@ fn write_outer(
         meta.entry(s.block)
             .or_insert_with(|| vec![0u8; bs as usize]);
     }
-    let mut message = [0u8; 20];
-    message[4..].copy_from_slice(&m.p.seed);
-    message[0] = 2;
-    let sign_key = hmac_sha256(&m.p.ekpfs, &[&message]);
-    message[0] = 1;
-    let enc = hmac_sha256(&m.p.ekpfs, &[&message]);
-    let mut keys = XtsKeys {
-        tweak: [0; 16],
-        data: [0; 16],
-    };
-    keys.tweak.copy_from_slice(&enc[..16]);
-    keys.data.copy_from_slice(&enc[16..]);
-    let xts = Xts::new(&keys);
+    let (xts, sign_key) = outer_keys(&m.p.ekpfs, &m.p.seed);
     let encrypt = |block: u64, data: &mut [u8]| {
-        if !m.p.encrypt || block == 0 || block == m.empty_block {
-            return;
-        }
-        for (s, sector) in data.chunks_mut(SECTOR as usize).enumerate() {
-            xts.encrypt(block * (bs / SECTOR) + s as u64, sector);
+        if m.p.encrypt && block != 0 && block != m.empty_block {
+            encrypt_block(&xts, block, data);
         }
     };
     fn put_sig(meta: &mut BTreeMap<u64, Vec<u8>>, s: &Sig, d: &[u8; 32]) {
@@ -3254,6 +3421,9 @@ fn write_outer(
         }
     }
     let header_blocks = pfsc.len() as u64 / bs;
+    let sealed = inner.sealed.take();
+    let fixed = sealed.as_ref().map(|(tables, _)| header_blocks + tables);
+    let mut signed = Vec::new();
     let mut buf = vec![0u8; BATCH * bs as usize];
     for (f, file) in m.tree.files.iter().enumerate() {
         let blocks = file.size.div_ceil(bs);
@@ -3262,7 +3432,21 @@ fn write_outer(
             if workshop::checkpoint(cancel) {
                 return Err(Error::Cancelled);
             }
-            let count = (BATCH as u64).min(blocks - first);
+            let mut count = (BATCH as u64).min(blocks - first);
+            if let (Some(fixed), Some((_, sigs))) = (fixed, &sealed) {
+                if first >= fixed {
+                    let sig = m.data_sigs[m.file_first_sig[f] + first as usize];
+                    let d = sigs.get((first - header_blocks) as usize);
+                    let (true, Some(d)) = (sig.block == m.file_start[f] + first, d) else {
+                        return format_err("a PFS data block has no signature");
+                    };
+                    put_sig(&mut meta, &sig, d);
+                    signed.push(*d);
+                    first += 1;
+                    continue;
+                }
+                count = count.min(fixed - first);
+            }
             let span = &mut buf[..(count * bs) as usize];
             // pfs_image.dat: the PFSC header's blocks, then the inner image's.
             let mut k = 0;
@@ -3275,7 +3459,7 @@ fn write_outer(
                     k += 1;
                 } else {
                     let rest = &mut span[at..];
-                    match inner.stash {
+                    match inner.stash.filter(|_| fixed.is_none()) {
                         Some((from, len)) => {
                             let skip = (b - header_blocks) * bs;
                             let got = (rest.len() as u64).min(len - skip) as usize;
@@ -3303,7 +3487,11 @@ fn write_outer(
                 if sig.block != start + k as u64 {
                     return format_err("a PFS data block has the wrong signature slot");
                 }
-                put_sig(&mut meta, &sig, &d.into_inner().unwrap_or_default());
+                let d = d.into_inner().unwrap_or_default();
+                put_sig(&mut meta, &sig, &d);
+                if fixed.is_some() {
+                    signed.push(d);
+                }
             }
             write_at(out, offset + start * bs, span)?;
             first += count;
@@ -3347,10 +3535,10 @@ fn write_outer(
             write_at(out, offset + b * bs, &zero)?;
         }
     }
-    Ok(())
+    Ok(signed)
 }
 
-/// `pfs_image.dat`'s data at zlib `level`, written in order from `at`: each inner block zlib
+/// `pfs_image.dat`'s data at zlib `level`, given to `write` in order with where it goes in the data: each inner block zlib
 /// where that saves 5% (the `.ffpfsc` rule) and the PS5's inflater reads it (`console_safe`),
 /// else stored as it is; a block shorter than 64 KiB is what the reader inflates. Of the image's
 /// `blocks`, those below `stored` as they are. `offsets` ends with where the first goes in the data;
@@ -3358,8 +3546,7 @@ fn write_outer(
 #[allow(clippy::too_many_arguments)]
 fn compress(
     inner: &mut InnerImage,
-    out: &mut File,
-    at: u64,
+    write: &mut dyn FnMut(u64, &[u8]) -> Result<()>,
     blocks: std::ops::Range<u64>,
     stored: u64,
     offsets: &mut Vec<u64>,
@@ -3401,7 +3588,7 @@ fn compress(
             }
             offsets.push(len + data.len() as u64);
         }
-        write_at(out, at + len, &data)?;
+        write(len, &data)?;
         len += data.len() as u64;
         first += count;
         progress(first * BS);
@@ -3417,6 +3604,18 @@ fn compress(
 pub fn read_back(
     path: &std::path::Path,
     written: &Written,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<()> {
+    read_back_some(path, written, &|_| true, progress, cancel)
+}
+
+/// [`read_back`] of the files `pick` takes, for a package [`finish`] made: that read every block
+/// and found it as it was signed. The list of files is compared whole.
+pub fn read_back_some(
+    path: &std::path::Path,
+    written: &Written,
+    pick: &dyn Fn(&Expected) -> bool,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
 ) -> Result<()> {
@@ -3463,11 +3662,12 @@ pub fn read_back(
             written.empty_dirs
         ));
     }
-    let total: u64 = written.files.iter().map(|f| f.size).sum();
+    let picked: Vec<&Expected> = written.files.iter().filter(|f| pick(f)).collect();
+    let total: u64 = picked.iter().map(|f| f.size).sum();
     let mut done = 0u64;
     progress(0, total);
     const CHUNK: u64 = 8 << 20;
-    for f in &written.files {
+    for f in picked {
         let mut h = Sha256::new();
         let mut at = 0;
         while at < f.size {

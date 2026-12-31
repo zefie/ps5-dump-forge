@@ -293,6 +293,22 @@ pub(crate) fn strip_emu(
     ))
 }
 
+/// The `param.json` of a DLC that has none: with it alone the PS5 installs the add-on.
+pub(crate) fn generated_param(content_id: &str, title: &str) -> anyhow::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(&serde_json::json!({
+        "contentId": content_id,
+        "contentVersion": "01.000.000",
+        "localizedParameters": {
+            "defaultLanguage": "en-US",
+            "en-US": { "titleName": title },
+        },
+        "masterVersion": "01.00",
+        "requiredSystemSoftwareVersion": "0x0100000000000000",
+        "titleId": &content_id[7..16],
+    }))
+    .context("param.json")
+}
+
 /// A DLC's licence key and where it came from.
 type Keyed = Option<(String, String)>;
 
@@ -398,18 +414,7 @@ pub(crate) fn package(
             let title = (entry.title.clone())
                 .or_else(|| game.map(|g| format!("{g} - {label}")))
                 .unwrap_or_else(|| label.to_string());
-            let bytes = serde_json::to_vec_pretty(&serde_json::json!({
-                "contentId": content_id,
-                "contentVersion": "01.000.000",
-                "localizedParameters": {
-                    "defaultLanguage": "en-US",
-                    "en-US": { "titleName": title },
-                },
-                "masterVersion": "01.00",
-                "requiredSystemSoftwareVersion": "0x0100000000000000",
-                "titleId": &content_id[7..16],
-            }))
-            .context("param.json")?;
+            let bytes = generated_param(content_id, &title)?;
             listed.push(SourceFile {
                 path: PARAM_JSON.into(),
                 size: bytes.len() as u64,

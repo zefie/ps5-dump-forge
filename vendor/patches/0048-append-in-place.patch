@@ -1,0 +1,226 @@
+diff --git a/ps5upload-fpkg/src/build.rs b/ps5upload-fpkg/src/build.rs
+index 20eff088ccdcb1176ed9db7015a9fbdc46bb0959..60649cb36dec9eb5d049148770ebfe0851e96905 100644
+--- a/ps5upload-fpkg/src/build.rs
++++ b/ps5upload-fpkg/src/build.rs
+@@ -318,6 +318,8 @@ pub struct BuildReport {
+     /// `naps_pkg_layout.dat`'s length, which the header records as `napsMetadataSize` and the
+     /// console allocates whole to mount the package (see [`crate::package_limit`]).
+     pub layout_index: u64,
++    /// SHA3 of each file of the image, as packaged (empty from the in-memory writer).
++    pub file_digests: Vec<(String, [u8; 32])>,
+ }
+ 
+ /// The stages a build goes through, in order: what a caller shows as a stage list.
+@@ -1611,11 +1613,21 @@ pub fn write_package(
+     control: &mut BuildControl,
+ ) -> Result<BuildReport> {
+     check_cancel(control)?;
+-    if out.out_len()? != 0 {
+-        return format_err(format!(
+-            "{} is not empty; the package is written into a new file",
+-            out_path.display()
+-        ));
++    // One that keeps its base's image where it is starts with the header block and that image.
++    let kept = (prepared.request.delta.as_ref())
++        .filter(|d| d.kept.is_some())
++        .map_or(0, |d| BLOCK + d.image_len);
++    if out.out_len()? != kept {
++        return format_err(match kept {
++            0 => format!(
++                "{} is not empty; the package is written into a new file",
++                out_path.display()
++            ),
++            _ => format!(
++                "{} does not end with the image it keeps",
++                out_path.display()
++            ),
++        });
+     }
+     // The header's magic first: an output written once front to back (an FTP upload) can then
+     // take the header, written last, without going back over its first byte.
+@@ -1651,6 +1663,7 @@ pub fn write_package(
+         verify: report,
+         warnings,
+         layout_index: written.layout_index,
++        file_digests: written.file_digests,
+     })
+ }
+ 
+@@ -1773,6 +1786,7 @@ fn build_mode(
+         verify: report,
+         warnings,
+         layout_index: written.layout_index,
++        file_digests: written.file_digests,
+     })
+ }
+ 
+@@ -1819,6 +1833,7 @@ struct Written {
+     size: u64,
+     /// `naps_pkg_layout.dat`'s length (see [`BuildReport::layout_index`]).
+     layout_index: u64,
++    file_digests: Vec<(String, [u8; 32])>,
+     /// Size notes (older firmware, layout index) that don't stop the build.
+     notes: Vec<String>,
+ }
+@@ -1922,7 +1937,12 @@ fn write_mode(
+             let streamed =
+                 stream::write_package(out, &stream_request, &mut read_range, &mut p, cancel)?;
+             notes.extend(found.into_inner());
+-            (streamed.size, streamed.layout_index)
++            let paths = plan
++                .afid_order
++                .iter()
++                .map(|&fi| plan.files[fi].path.clone());
++            let digests = paths.zip(streamed.file_digests).collect();
++            (streamed.size, streamed.layout_index, digests)
+         }
+         Mode::InMemory => {
+             check_cancel(control)?;
+@@ -2097,12 +2117,13 @@ fn write_mode(
+             let total = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
+             notes.extend(prepared.fit(total, false).note);
+             notes.extend(package_limit::index_note(naps.len() as u64));
+-            (total, naps.len() as u64)
++            (total, naps.len() as u64, Vec::new())
+         }
+     };
+     Ok(Written {
+         size: written.0,
+         layout_index: written.1,
++        file_digests: written.2,
+         notes,
+     })
+ }
+@@ -2164,6 +2185,7 @@ pub fn finish_written(
+         verify: report,
+         warnings: Vec::new(),
+         layout_index: 0,
++        file_digests: Vec::new(),
+     })
+ }
+ 
+diff --git a/ps5upload-fpkg/src/delta.rs b/ps5upload-fpkg/src/delta.rs
+index f11bb0e0a86bffee69e8fc307eed36b5367c7a0a..995d681b4d5967f1865b65394d9b85ea37885298 100644
+--- a/ps5upload-fpkg/src/delta.rs
++++ b/ps5upload-fpkg/src/delta.rs
+@@ -69,6 +69,32 @@ pub struct DeltaBase {
+     /// Not an update: the same game packaged again, its stored image kept and only what goes
+     /// around it made anew. No version, flag or container entry of a patch.
+     pub same: bool,
++    /// The output already holds the base's stored image where the target's goes (one block in),
++    /// and nothing behind it: it is not copied, and what was hashed when it was written is not
++    /// read again.
++    pub kept: Option<Kept>,
++}
++
++/// What the build of a base told of its image (see [`DeltaBase::kept`]).
++#[derive(Default)]
++pub struct Kept {
++    /// SHA3 of each file's bytes, by path ([`crate::build::BuildReport::file_digests`]).
++    pub files: HashMap<String, [u8; 32]>,
++    /// SHA3 and CRC32C of each stored 64 KiB block.
++    pub blocks: Vec<([u8; 32], u32)>,
++}
++
++impl Kept {
++    /// The reused files' digests, in afid order (`afid_order` positions `0..reused`).
++    pub(crate) fn digests(&self, plan: &Plan, reused: usize) -> Result<Vec<[u8; 32]>> {
++        (plan.afid_order[..reused].iter())
++            .map(|&fi| {
++                let path = &plan.files[fi].path;
++                (self.files.get(path).copied())
++                    .ok_or_else(|| crate::Error::Format(format!("no digest was kept for {path}")))
++            })
++            .collect()
++    }
+ }
+ 
+ impl std::fmt::Debug for DeltaBase {
+@@ -556,6 +582,7 @@ mod tests {
+             }),
+             rebuild: false,
+             same: false,
++            kept: None,
+         };
+         tweak(&mut base);
+         let rebuild = base.rebuild;
+diff --git a/ps5upload-fpkg/src/stream.rs b/ps5upload-fpkg/src/stream.rs
+index 3568b1b9a493c4d70dc02595af949633011cbca4..1e1d80daf4372a951b710c85364c32bfc19f4d0f 100644
+--- a/ps5upload-fpkg/src/stream.rs
++++ b/ps5upload-fpkg/src/stream.rs
+@@ -86,6 +86,8 @@ pub struct StreamedPackage {
+     pub cnt_offset: u64,
+     pub game_digest: [u8; 32],
+     pub content_id: String,
++    /// SHA3 of each file's bytes, in afid order ([`Plan::afid_order`]).
++    pub file_digests: Vec<[u8; 32]>,
+ }
+ 
+ /// The digests the metric blob wants, accumulated while the image streams by: one per
+@@ -299,9 +301,17 @@ pub fn write_package(
+                 // The base's stored image as it is, then the appended files and the new
+                 // metadata compressed after it; every block is digested from the spool below.
+                 Some((base, Some(d))) => {
+-                    (progress.phase)("copying the base package's image");
+-                    spool.seek(SeekFrom::Start(at))?;
+-                    crate::delta::copy_image(base, &mut spool, cancel)?;
++                    let kept = base.kept.as_ref();
++                    if let Some(k) = kept {
++                        // Only then are its block digests the outer image's.
++                        if !digest_in_memory || k.blocks.len() as u64 * BLOCK != base.image_len {
++                            return format_err("the base's image can't stay where it is");
++                        }
++                    } else {
++                        (progress.phase)("copying the base package's image");
++                        spool.seek(SeekFrom::Start(at))?;
++                        crate::delta::copy_image(base, &mut spool, cancel)?;
++                    }
+                     let reused = d.kept.len();
+                     let mut tail = plan.clone();
+                     tail.afid_order.drain(..reused);
+@@ -312,15 +322,25 @@ pub fn write_package(
+                         read,
+                         spool,
+                         at + base.image_len,
+-                        false,
++                        kept.is_some(),
+                         threads,
+                         request.level,
+                         cancel,
+                         &mut |done, total| (progress.bytes)(done, total),
+                     )?;
+-                    (progress.phase)("hashing the files the patch keeps");
+-                    let digests = crate::delta::reused_digests(plan, reused, read, cancel)?;
+-                    crate::delta::merge(d, base.image_len, reused, digests, image)
++                    let digests = match kept {
++                        Some(k) => k.digests(plan, reused)?,
++                        None => {
++                            (progress.phase)("hashing the files the patch keeps");
++                            crate::delta::reused_digests(plan, reused, read, cancel)?
++                        }
++                    };
++                    let tail_blocks = image.block_digests.clone();
++                    let mut image = crate::delta::merge(d, base.image_len, reused, digests, image);
++                    if let (Some(k), Some(tail)) = (kept, tail_blocks) {
++                        image.block_digests = Some([k.blocks.as_slice(), &tail].concat());
++                    }
++                    image
+                 }
+             };
+             Some(image)
+@@ -674,6 +694,7 @@ pub fn write_package(
+         blocks: block_digests,
+         files: file_digests,
+     };
++    let file_digests = digests_18.files.clone();
+     let meta_300 = match own {
+         Some((_, image)) => {
+             si_write::naps_meta_300_records(&si_write::kraken_pg_records(image, plan))
+@@ -772,6 +793,7 @@ pub fn write_package(
+         cnt_offset,
+         game_digest,
+         content_id: request.content_id.to_string(),
++        file_digests,
+     })
+ }
+ 

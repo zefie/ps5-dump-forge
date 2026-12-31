@@ -1,4 +1,4 @@
-//! What a console's account owns of a PS4 game that has no files: its `entitlement4.db`
+//! What a console's account owns of a game that has no files: its `entitlement4.db`
 //! (`/system_data/priv/license`), an SQLite database read here without SQLite. Reads the tables
 //! `entitlement_<account>`, whose rows are small enough to need no overflow pages.
 
@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 
-/// A DLC of type `PS4AL`, active on the console's account.
+/// A DLC of type `PS4AL` or `PSAL` (PS5), active on the console's account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Licence {
     pub content_id: String,
@@ -124,7 +124,7 @@ fn columns(sql: &str) -> Vec<String> {
         .collect()
 }
 
-/// The licence-only DLC of the PS4 title `title_id` that are active in the database at `path`.
+/// The licence-only DLC of the title `title_id` that are active in the database at `path`.
 pub fn licences(path: &Path, title_id: &str) -> anyhow::Result<Vec<Licence>> {
     let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
     if !bytes.starts_with(b"SQLite format 3\0") || bytes.len() < 512 {
@@ -139,6 +139,8 @@ pub fn licences(path: &Path, title_id: &str) -> anyhow::Result<Vec<Licence>> {
         bytes: &bytes,
         page,
     };
+    let ps5 = title_id.starts_with("PPSA");
+    let kind_of = if ps5 { "PSAL" } else { "PS4AL" };
     let mut found: Vec<Licence> = Vec::new();
     for entry in db.rows(1)? {
         let [
@@ -170,15 +172,17 @@ pub fn licences(path: &Path, title_id: &str) -> anyhow::Result<Vec<Licence>> {
                 continue;
             };
             if row.get(active) != Some(&Value::Int(1))
-                || row.get(package) != Some(&Value::Text("PS4AL".into()))
+                || row.get(package) != Some(&Value::Text(kind_of.into()))
             {
                 continue;
             }
             let json: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-            // A DLC may carry another edition's title id.
-            let related = (json["relatedTitles"].as_array().into_iter().flatten())
-                .filter_map(|t| t.as_str())
-                .any(|t| t.split('_').next() == Some(title_id));
+            // A PS4 DLC may carry another edition's title id. On the PS5 other games of the
+            // same publisher are related too, whose DLC are not this one's.
+            let related = !ps5
+                && (json["relatedTitles"].as_array().into_iter().flatten())
+                    .filter_map(|t| t.as_str())
+                    .any(|t| t.split('_').next() == Some(title_id));
             if !related && id.get(7..16) != Some(title_id) {
                 continue;
             }
@@ -337,6 +341,30 @@ mod tests {
                     "CUSA00001",
                     "Another game",
                 ),
+                row(
+                    12,
+                    "UP0001-PPSA00001_00-COSTUME000000001",
+                    "PSAL",
+                    1,
+                    "PPSA00001",
+                    "Costume",
+                ),
+                row(
+                    13,
+                    "UP0001-PPSA00002_00-ELSE000000000001",
+                    "PSAL",
+                    1,
+                    "PPSA00001",
+                    "Another game's, related",
+                ),
+                row(
+                    14,
+                    "UP0001-PPSA00001_00-WITHFILES0000001",
+                    "PSAC",
+                    1,
+                    "PPSA00001",
+                    "With files",
+                ),
             ],
         ));
         let dir = crate::test_dir("entitlements");
@@ -356,6 +384,9 @@ mod tests {
             ]
         );
         assert!(licences(&path, "CUSA99999").unwrap().is_empty());
+        let ps5 = licences(&path, "PPSA00001").unwrap();
+        assert_eq!(ps5.len(), 1);
+        assert_eq!(ps5[0].name, "Costume");
         // Cut short or scrambled: an error or less, never a panic.
         for n in 0..file.len() / 97 {
             let mut bad = file.clone();

@@ -318,6 +318,8 @@ pub struct BuildReport {
     /// `naps_pkg_layout.dat`'s length, which the header records as `napsMetadataSize` and the
     /// console allocates whole to mount the package (see [`crate::package_limit`]).
     pub layout_index: u64,
+    /// SHA3 of each file of the image, as packaged (empty from the in-memory writer).
+    pub file_digests: Vec<(String, [u8; 32])>,
 }
 
 /// The stages a build goes through, in order: what a caller shows as a stage list.
@@ -1611,11 +1613,21 @@ pub fn write_package(
     control: &mut BuildControl,
 ) -> Result<BuildReport> {
     check_cancel(control)?;
-    if out.out_len()? != 0 {
-        return format_err(format!(
-            "{} is not empty; the package is written into a new file",
-            out_path.display()
-        ));
+    // One that keeps its base's image where it is starts with the header block and that image.
+    let kept = (prepared.request.delta.as_ref())
+        .filter(|d| d.kept.is_some())
+        .map_or(0, |d| BLOCK + d.image_len);
+    if out.out_len()? != kept {
+        return format_err(match kept {
+            0 => format!(
+                "{} is not empty; the package is written into a new file",
+                out_path.display()
+            ),
+            _ => format!(
+                "{} does not end with the image it keeps",
+                out_path.display()
+            ),
+        });
     }
     // The header's magic first: an output written once front to back (an FTP upload) can then
     // take the header, written last, without going back over its first byte.
@@ -1651,6 +1663,7 @@ pub fn write_package(
         verify: report,
         warnings,
         layout_index: written.layout_index,
+        file_digests: written.file_digests,
     })
 }
 
@@ -1773,6 +1786,7 @@ fn build_mode(
         verify: report,
         warnings,
         layout_index: written.layout_index,
+        file_digests: written.file_digests,
     })
 }
 
@@ -1819,6 +1833,7 @@ struct Written {
     size: u64,
     /// `naps_pkg_layout.dat`'s length (see [`BuildReport::layout_index`]).
     layout_index: u64,
+    file_digests: Vec<(String, [u8; 32])>,
     /// Size notes (older firmware, layout index) that don't stop the build.
     notes: Vec<String>,
 }
@@ -1922,7 +1937,12 @@ fn write_mode(
             let streamed =
                 stream::write_package(out, &stream_request, &mut read_range, &mut p, cancel)?;
             notes.extend(found.into_inner());
-            (streamed.size, streamed.layout_index)
+            let paths = plan
+                .afid_order
+                .iter()
+                .map(|&fi| plan.files[fi].path.clone());
+            let digests = paths.zip(streamed.file_digests).collect();
+            (streamed.size, streamed.layout_index, digests)
         }
         Mode::InMemory => {
             check_cancel(control)?;
@@ -2097,12 +2117,13 @@ fn write_mode(
             let total = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
             notes.extend(prepared.fit(total, false).note);
             notes.extend(package_limit::index_note(naps.len() as u64));
-            (total, naps.len() as u64)
+            (total, naps.len() as u64, Vec::new())
         }
     };
     Ok(Written {
         size: written.0,
         layout_index: written.1,
+        file_digests: written.2,
         notes,
     })
 }
@@ -2164,6 +2185,7 @@ pub fn finish_written(
         verify: report,
         warnings: Vec::new(),
         layout_index: 0,
+        file_digests: Vec::new(),
     })
 }
 

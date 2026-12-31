@@ -17,7 +17,7 @@ use ps5upload_fpkg::app_pkg::console_version;
 use ps5upload_fpkg::cnt::ids;
 use ps5upload_fpkg::cnt_write::ExtraEntry;
 use ps5upload_fpkg::crypto::sha3;
-use ps5upload_fpkg::delta::{BaseFile, DeltaBase, TargetFacts, content_version};
+use ps5upload_fpkg::delta::{BaseFile, DeltaBase, Kept, TargetFacts, content_version};
 use ps5upload_fpkg::{BLOCK, PkgFile, Result, si, si_write};
 
 use crate::lih::each_digest;
@@ -218,6 +218,7 @@ impl PatchBase {
             cnt_extras: Arc::new(move |t| cnt_extras(&this, t)),
             rebuild,
             same: false,
+            kept: None,
         }
     }
 
@@ -233,6 +234,37 @@ impl PatchBase {
         Ok(DeltaBase {
             same: true,
             ..self.delta(&self.version, HashSet::new(), false)
+        })
+    }
+
+    /// [`Self::again`] in the package's own file, cut behind its image: `changed` files are added
+    /// and everything after the image is made anew. `files`: the digests its build reported.
+    /// One with the game's own PlayGo layout will do: what that left to the container is added.
+    pub fn in_place(
+        self: &Arc<Self>,
+        changed: HashSet<String>,
+        files: HashMap<String, [u8; 32]>,
+    ) -> Result<DeltaBase> {
+        if self.image_at != BLOCK {
+            return Err(err(WRONG_BASE, "its image is not where a build puts it"));
+        }
+        let mut pkg = PkgFile::open(&self.path)?;
+        let name = format!("config/{}/playgo-chunk.crc", self.content_id);
+        let crcs = si::read(&mut pkg)?
+            .and_then(|si| si.members.into_iter().find(|m| m.name == name))
+            .ok_or_else(|| err(CORRUPT, "the package has no block checksums"))?;
+        let count = (self.image_len / BLOCK) as usize;
+        // The header block's comes first.
+        let crcs = pkg.read_at(crcs.offset + 4, count * 4)?;
+        let crcs = crcs.chunks(4).map(|c| le32(c, 0));
+        let blocks: Vec<_> = self.digests.iter().copied().zip(crcs).collect();
+        if blocks.len() != count {
+            return Err(err(CORRUPT, "the package lacks digests of its image"));
+        }
+        Ok(DeltaBase {
+            kept: Some(Kept { files, blocks }),
+            same: true,
+            ..self.delta(&self.version, changed, false)
         })
     }
 }

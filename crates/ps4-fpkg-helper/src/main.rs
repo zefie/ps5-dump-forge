@@ -1,4 +1,4 @@
-//! ps5-app-dumper's helper for a PS4 package made while the game is dumped (core `ps4_parts`). The
+//! ps5-app-dumper's helper for a PS4 or PS5 package made while the game is dumped (core `ps4_parts`, `ps5_parts`). The
 //! dumper sends it to elfldr, which starts it without arguments and passes its output on, so they
 //! come from a file, one a line:
 //!
@@ -9,6 +9,9 @@
 //! finish-update <part> <state> <output folder> <update folder> <the game's package>
 //! addon  <part> <output folder> <mounted DLC> <folder with its sce_sys>
 //! owned  <output folder> <entitlement4.db> <title id>
+//! begin-ps5  <part> <state> <mounted game> <game folder> [<list of files to leave out>]
+//! finish-ps5 <part> <state> <output folder> <game folder>
+//! addon-ps5  <part> <output folder> <mounted DLC> <folder with its sce_sys>
 //! ```
 //!
 //! `owned` makes the packages of the title's DLC that hold no files, as far as the console's
@@ -28,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use ps5_dump_forge_core::ps4_parts::{Half, addon, begin, begin_update, finish, licence};
+use ps5_dump_forge_core::ps5_parts;
 
 /// ps5-app-dumper's `GPUDEC_WORK`.
 const WORK: &str = "/data/ps5-app-dumper-work";
@@ -53,16 +57,13 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
         loose: a[1].clone().into(),
     };
     if let [cmd, part, dir, mount, loose] = args
-        && cmd == "addon"
+        && (cmd == "addon" || cmd == "addon-ps5")
     {
-        let made = addon(
-            Path::new(mount),
-            Path::new(loose),
-            Path::new(part),
-            Path::new(dir),
-            &mut progress,
-            cancel,
-        )?;
+        let [mount, loose, part, dir] = [mount, loose, part, dir].map(Path::new);
+        let made = match cmd.as_str() {
+            "addon" => addon(mount, loose, part, dir, &mut progress, cancel)?,
+            _ => ps5_parts::addon(mount, loose, part, dir, &mut progress, cancel)?,
+        };
         return Ok(format!("{} {}", made.size, made.path.display()));
     }
     if let [cmd, dir, db, title_id] = args
@@ -74,7 +75,10 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
             if old.exists() {
                 std::fs::remove_file(old)?;
             }
-            licence(&l.content_id, &l.name, Path::new(dir))?;
+            match title_id.starts_with("PPSA") {
+                true => ps5_parts::licence(&l.content_id, &l.name, Path::new(dir))?,
+                false => licence(&l.content_id, &l.name, Path::new(dir))?,
+            };
             say(format_args!(
                 "L DLC without files: {} ({})",
                 l.name, l.content_id
@@ -110,6 +114,33 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
             )?;
             let size = std::fs::metadata(part)?.len();
             Ok(format!("{size} {}", part.display()))
+        }
+        ("begin-ps5", [mount, loose, skip @ ..]) if skip.len() < 2 => {
+            ps5_parts::begin(
+                Path::new(mount),
+                Path::new(loose),
+                skip.first().map(Path::new),
+                None,
+                part,
+                state,
+                &mut |line| say(format_args!("L {line}")),
+                &mut progress,
+                cancel,
+            )?;
+            let size = std::fs::metadata(part)?.len();
+            Ok(format!("{size} {}", part.display()))
+        }
+        ("finish-ps5", [dir, loose]) => {
+            let made = ps5_parts::finish(
+                Path::new(loose),
+                part,
+                state,
+                Path::new(dir),
+                &mut |line| say(format_args!("L {line}")),
+                &mut progress,
+                cancel,
+            )?;
+            Ok(format!("{} {}", made.size, made.path.display()))
         }
         ("finish-update", [dir, update, base]) => {
             let made = finish(

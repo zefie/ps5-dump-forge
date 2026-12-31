@@ -86,6 +86,8 @@ pub struct StreamedPackage {
     pub cnt_offset: u64,
     pub game_digest: [u8; 32],
     pub content_id: String,
+    /// SHA3 of each file's bytes, in afid order ([`Plan::afid_order`]).
+    pub file_digests: Vec<[u8; 32]>,
 }
 
 /// The digests the metric blob wants, accumulated while the image streams by: one per
@@ -299,9 +301,17 @@ pub fn write_package(
                 // The base's stored image as it is, then the appended files and the new
                 // metadata compressed after it; every block is digested from the spool below.
                 Some((base, Some(d))) => {
-                    (progress.phase)("copying the base package's image");
-                    spool.seek(SeekFrom::Start(at))?;
-                    crate::delta::copy_image(base, &mut spool, cancel)?;
+                    let kept = base.kept.as_ref();
+                    if let Some(k) = kept {
+                        // Only then are its block digests the outer image's.
+                        if !digest_in_memory || k.blocks.len() as u64 * BLOCK != base.image_len {
+                            return format_err("the base's image can't stay where it is");
+                        }
+                    } else {
+                        (progress.phase)("copying the base package's image");
+                        spool.seek(SeekFrom::Start(at))?;
+                        crate::delta::copy_image(base, &mut spool, cancel)?;
+                    }
                     let reused = d.kept.len();
                     let mut tail = plan.clone();
                     tail.afid_order.drain(..reused);
@@ -312,15 +322,25 @@ pub fn write_package(
                         read,
                         spool,
                         at + base.image_len,
-                        false,
+                        kept.is_some(),
                         threads,
                         request.level,
                         cancel,
                         &mut |done, total| (progress.bytes)(done, total),
                     )?;
-                    (progress.phase)("hashing the files the patch keeps");
-                    let digests = crate::delta::reused_digests(plan, reused, read, cancel)?;
-                    crate::delta::merge(d, base.image_len, reused, digests, image)
+                    let digests = match kept {
+                        Some(k) => k.digests(plan, reused)?,
+                        None => {
+                            (progress.phase)("hashing the files the patch keeps");
+                            crate::delta::reused_digests(plan, reused, read, cancel)?
+                        }
+                    };
+                    let tail_blocks = image.block_digests.clone();
+                    let mut image = crate::delta::merge(d, base.image_len, reused, digests, image);
+                    if let (Some(k), Some(tail)) = (kept, tail_blocks) {
+                        image.block_digests = Some([k.blocks.as_slice(), &tail].concat());
+                    }
+                    image
                 }
             };
             Some(image)
@@ -674,6 +694,7 @@ pub fn write_package(
         blocks: block_digests,
         files: file_digests,
     };
+    let file_digests = digests_18.files.clone();
     let meta_300 = match own {
         Some((_, image)) => {
             si_write::naps_meta_300_records(&si_write::kraken_pg_records(image, plan))
@@ -772,6 +793,7 @@ pub fn write_package(
         cnt_offset,
         game_digest,
         content_id: request.content_id.to_string(),
+        file_digests,
     })
 }
 

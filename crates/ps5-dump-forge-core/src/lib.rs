@@ -52,6 +52,7 @@ mod prefetch;
 mod preflight;
 mod ps4;
 pub mod ps4_parts;
+pub mod ps5_parts;
 pub mod remote;
 mod scan;
 mod sdk;

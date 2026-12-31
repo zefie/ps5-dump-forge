@@ -167,7 +167,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   exe renamed to `<exe>.old`, removed on a later run).
   `convert --entitlement-key <32 hex>` sends `ConvertRequest.entitlement_key` (additional content to `.pkg`).
   `convert --languages <en-US,...>` sends `playgo_languages`, `--keep-data` `keep_data` (a PS5 game's `.pkg` rebuilt around its compressed image, in minutes:
-  for tests; not one with the game's own PlayGo layout). `ps4-update <update folder> <game.pkg> [dir]` and `dlc-licence <content id> <title> [dir]` write PS4 packages (core `ps4_parts`).
+  for tests; not one with the game's own PlayGo layout). `ps4-update <update folder> <game.pkg> [dir]` and `dlc-licence <content id> <title> [dir]` write PS4 packages (core `ps4_parts`); `dlc-licence` with a `PPSA` id writes a PS5 one, `ps5_parts::licence`, the content of a `[PSAL]` entry.
   `convert --dlc <content id>...` (repeatable) sends `ConvertRequest.dlc`, `-o` the folder (default: the game's).
   `convert --restore-metadata` sends `ConvertRequest.restore_metadata`; `edit --restore-metadata [--metadata-url U]
   [--original-runtime]` sends `ConvertRequest.recover_metadata` (alone or with other changes).
@@ -176,8 +176,8 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   when the mode the command would run has findings.
   A second Ctrl-C quits at once (unix `_exit(130)`; Windows the default handler), the first prints
   "cancelling... (press Ctrl-C again to quit now)"; the `.part` stays (`stale_parts`).
-- `crates/ps4-fpkg-helper` (`ps5/build-helper.sh`, `ps5/helper_entry.c`): the PS4 package writer as a PS5 payload of its own, which ps5-app-dumper embeds
-  and starts: `begin`/`finish` (a game in two parts, its executables added once decrypted), `begin-update`/`finish-update`, `addon`, `owned` (the unlock-only DLC
+- `crates/ps4-fpkg-helper` (`ps5/build-helper.sh`, `ps5/helper_entry.c`): the PS4 and PS5 package writers as a PS5 payload of its own, which ps5-app-dumper embeds
+  and starts: `begin`/`finish` (a game in two parts, its executables added once decrypted), `begin-update`/`finish-update`, `addon`, `begin-ps5`/`finish-ps5`/`addon-ps5` (core `ps5_parts`), `owned` (the unlock-only DLC
   of a title the console lists as owned, core `entitlements`). A change to it needs the ELF copied to ps5-app-dumper's `assets/fpkg/`.
 - `crates/ps5-dump-forge-ps5`: the payload's global allocator (`Pool`, installed by the CLI only for
   the PS5 and musl, the static Linux CLI; musl's gain unmeasured): freed blocks of 64 B..4 MiB kept in power-of-two classes, since the PS5 libc serializes

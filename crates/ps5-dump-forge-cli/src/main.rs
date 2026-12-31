@@ -49,7 +49,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             make a PS4 update's own package, for the game's package it is given (one made here,
             without the update merged in); it goes over that package only
   dlc-licence
-            make the package of a PS4 DLC of yours that holds no files and only unlocks what its
+            make the package of a PS4 or PS5 DLC of yours that holds no files and only unlocks what its
             game has, for a backup of that game (a DLC with files is converted from its folder)
   edit      change a game folder's or image's files without mounting it: --add copies a file or
             folder from this computer to a game path, --delete removes one, --rename moves one,
@@ -919,7 +919,11 @@ fn ps4_update(update: &Path, game: &Path, dir: &Path) -> ExitCode {
 }
 
 fn dlc_licence(id: &str, title: &str, dir: &Path) -> ExitCode {
-    match ps5_dump_forge_core::ps4_parts::licence(id, title, dir) {
+    let made = match id.get(7..11) {
+        Some("PPSA") => ps5_dump_forge_core::ps5_parts::licence(id, title, dir),
+        _ => ps5_dump_forge_core::ps4_parts::licence(id, title, dir),
+    };
+    match made {
         Ok(made) => print_out(&format!("{}\n", made.path.display())),
         Err(e) => {
             eprintln!("ps5-dump-forge: {e:#}");

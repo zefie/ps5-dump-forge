@@ -16,7 +16,9 @@ use ps5upload_fpkg::ps4_pkg_write::{self as write, Step};
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 use serde::{Deserialize, Serialize};
 
-const SELF: [u8; 4] = [0x4F, 0x15, 0x3D, 0x1D];
+pub(crate) const SELF: [u8; 4] = [0x4F, 0x15, 0x3D, 0x1D];
+/// The other magic a PS5 title's executables have; the header is laid out alike.
+pub(crate) const SELF_PS5: [u8; 4] = [0x54, 0x14, 0xF5, 0xEE];
 /// zlib as Build's "Balanced".
 const LEVEL: u32 = 6;
 
@@ -27,9 +29,9 @@ pub struct Half {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Listing {
-    files: Vec<(String, u64)>,
-    empty_dirs: Vec<String>,
+pub(crate) struct Listing {
+    pub(crate) files: Vec<(String, u64)>,
+    pub(crate) empty_dirs: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,17 +43,17 @@ struct State {
 }
 
 /// An image's files with a folder's over them. Without the image only the folder's can be read.
-struct Laid {
+pub(crate) struct Laid {
     image: Option<Box<dyn SourceTree>>,
     loose: Box<dyn SourceTree>,
     files: Vec<SourceFile>,
     empty_dirs: Vec<String>,
     /// A listed path -> the folder's.
-    ours: HashMap<String, String>,
+    pub(crate) ours: HashMap<String, String>,
 }
 
 impl Laid {
-    fn new(
+    pub(crate) fn new(
         listing: &Listing,
         image: Option<Box<dyn SourceTree>>,
         loose: &Path,
@@ -135,7 +137,7 @@ fn merged(game: Laid, update: Option<Laid>) -> anyhow::Result<Box<dyn SourceTree
     })
 }
 
-fn listing(image: &dyn SourceTree) -> Listing {
+pub(crate) fn listing(image: &dyn SourceTree) -> Listing {
     Listing {
         files: (image.files().iter())
             .map(|f| (f.path.clone(), f.size))
@@ -278,14 +280,14 @@ fn content_id(tree: &mut dyn SourceTree) -> anyhow::Result<String> {
 }
 
 /// Whether one of a SELF's segments is encrypted (a fake-signed one has none); `None`: not a SELF.
-fn encrypted(head: &[u8]) -> Option<bool> {
-    let head = head.strip_prefix(&SELF)?;
+pub(crate) fn encrypted(head: &[u8]) -> Option<bool> {
+    let head = (head.strip_prefix(&SELF)).or_else(|| head.strip_prefix(&SELF_PS5))?;
     let count = u16::from_le_bytes(head.get(20..22)?.try_into().ok()?) as usize;
     Some(count == 0 || (0..count).any(|i| head.get(28 + i * 32).is_none_or(|b| b & 2 != 0)))
 }
 
 /// `[Title]-[CUSA01234].pkg`, as Build names one; an update's has its `version` behind it.
-fn file_name(title: &str, title_id: &str, version: Option<&str>) -> String {
+pub(crate) fn file_name(title: &str, title_id: &str, version: Option<&str>) -> String {
     let title: String = (title.chars())
         .filter(|c| !c.is_control() && !"<>:\"/\\|?*™®©".contains(*c))
         .collect();
@@ -370,18 +372,28 @@ pub fn finish(
         &mut || Ok(std::fs::remove_file(state)?),
         &mut |step, done, of| {
             let what = match step {
-                Step::Write => "Writing the package",
-                Step::Hash => "Hashing the package",
+                Step::Write => "Adding the executables",
+                Step::Hash => "Checking the package",
             };
             progress(what, done, of);
         },
         cancel,
     )?;
     drop(out);
-    write::read_back(
+    // Every block was read and found as it was signed: what is left to see is that they unpack.
+    let small = std::cell::Cell::new(512u64 << 20);
+    write::read_back_some(
         part,
         &written,
-        &mut |done, of| progress("Checking the package", done, of),
+        &|f| {
+            let late = (kept.stash.late.keys()).any(|p| p.eq_ignore_ascii_case(&f.path));
+            let left = small.get().checked_sub(f.size);
+            if let (false, Some(left)) = (late, left) {
+                small.set(left);
+            }
+            late || left.is_some()
+        },
+        &mut |done, of| progress("Unpacking a part to check", done, of),
         cancel,
     )?;
     let id = written.title_id.as_deref().unwrap_or(&written.content_id);

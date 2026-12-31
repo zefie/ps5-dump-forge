@@ -69,6 +69,32 @@ pub struct DeltaBase {
     /// Not an update: the same game packaged again, its stored image kept and only what goes
     /// around it made anew. No version, flag or container entry of a patch.
     pub same: bool,
+    /// The output already holds the base's stored image where the target's goes (one block in),
+    /// and nothing behind it: it is not copied, and what was hashed when it was written is not
+    /// read again.
+    pub kept: Option<Kept>,
+}
+
+/// What the build of a base told of its image (see [`DeltaBase::kept`]).
+#[derive(Default)]
+pub struct Kept {
+    /// SHA3 of each file's bytes, by path ([`crate::build::BuildReport::file_digests`]).
+    pub files: HashMap<String, [u8; 32]>,
+    /// SHA3 and CRC32C of each stored 64 KiB block.
+    pub blocks: Vec<([u8; 32], u32)>,
+}
+
+impl Kept {
+    /// The reused files' digests, in afid order (`afid_order` positions `0..reused`).
+    pub(crate) fn digests(&self, plan: &Plan, reused: usize) -> Result<Vec<[u8; 32]>> {
+        (plan.afid_order[..reused].iter())
+            .map(|&fi| {
+                let path = &plan.files[fi].path;
+                (self.files.get(path).copied())
+                    .ok_or_else(|| crate::Error::Format(format!("no digest was kept for {path}")))
+            })
+            .collect()
+    }
 }
 
 impl std::fmt::Debug for DeltaBase {
@@ -556,6 +582,7 @@ mod tests {
             }),
             rebuild: false,
             same: false,
+            kept: None,
         };
         tweak(&mut base);
         let rebuild = base.rebuild;
