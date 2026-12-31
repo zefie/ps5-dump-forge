@@ -487,6 +487,10 @@ const ko: Messages = {
   picker: {
     devices: "기기",
     thisDevice: "이 기기",
+    gameFolder: "게임 폴더",
+    imageFile: "이미지 또는 압축 파일",
+    builtIn: "내장 선택기",
+    builtInHint: "페어링된 기기, NAS, 북마크",
     drives: "드라이브",
     location: "위치",
     parent: "상위 폴더",
@@ -1281,6 +1285,10 @@ const ko: Messages = {
     advancedOpen: "고급 옵션 항상 표시",
     advancedHint:
       "모든 팩과 형식을 ‘더 보기’ 없이 표시하고 접힌 항목을 모두 열어 둡니다. 끄면 빌드 화면이 짧게 유지됩니다.",
+    showPacks: "팩 선택 표시",
+    showPacksHint: "빌드에서 게임을 ZSTD 또는 LZ4로 패킹할 수 있게 합니다. ‘고급 옵션 항상 표시’를 켜면 항상 켜집니다.",
+    systemPicker: "시스템 파일 선택기 사용",
+    systemPickerHint: "선택할 때 이 컴퓨터의 파일 대화 상자를 엽니다. 페어링된 기기, 연결에 저장한 NAS 등 네트워크 기기, 북마크는 표시되지 않으며, 이를 위해 선택할 때 내장 선택기도 고를 수 있습니다.",
     bundled: (version: string) => `${version}(번들)`,
     replaceAmprEmu: "ampr_emu를 ampr-emu-ng로 교체",
     autoMergeUpdate: "게임 옆의 업데이트 병합",
@@ -1382,9 +1390,9 @@ const ko: Messages = {
     deletedDlc: "각 DLC 폴더도 해당 패키지가 빌드되면 삭제됩니다.",
     deletedPs4Pkg: "PS4 .pkg의 라이선스, PlayGo 데이터, 아이콘은 출력에 없을 수 있습니다. 소스를 삭제하면 사라집니다.",
     zstdBackport:
-      "이 게임의 에셋은 ZSTD로 패킹되어 있고 ZSTD 인덱스에 백포트가 포함되어 있습니다. 먼저 팩: 없음으로 한 번 빌드한 다음 백포트를 제거하세요.",
+      "이 게임의 에셋은 ZSTD로 패킹되어 있고 ZSTD 인덱스에 백포트가 포함되어 있습니다. 먼저 팩 없이 한 번 빌드한 다음 백포트를 제거하세요.",
     lz4Backport:
-      "이 게임의 에셋은 LZ4로 패킹되어 있고 LZ4 매니페스트에 백포트가 포함되어 있습니다. 먼저 팩: 없음으로 한 번 빌드한 다음 백포트를 제거하세요.",
+      "이 게임의 에셋은 LZ4로 패킹되어 있고 LZ4 매니페스트에 백포트가 포함되어 있습니다. 먼저 팩 없이 한 번 빌드한 다음 백포트를 제거하세요.",
     backportLeftOut: (n: number) => `fakelib/에서 백포트 라이브러리 ${num(n)}개를 제외합니다.`,
     // Build.tsx: what moved to Workbench, and its Dump check
     dlcMoved: "작업대에서 추가 도구를 사용할 수 있습니다.",
@@ -1461,7 +1469,7 @@ const ko: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
     sumKeepZstd: "ZSTD 팩을 바이트 단위로 그대로 유지합니다.",
     sumKeepLz4: "LZ4 팩을 바이트 단위로 그대로 유지합니다.",
-    sumKeepPlain: "팩을 만들지 않습니다: 게임 파일을 그대로 변환합니다.",
+    sumKeepPlain: "게임 파일을 그대로 변환합니다.",
     sumUnpack: (engine: string) => `${engine} 팩을 일반 파일로 되돌립니다.`,
     sumPack: (engine: string, level: string) => `게임 파일을 ${engine} 볼륨으로 패킹합니다(${level}).`,
     sumRepack: (from: string, to: string, level: string) => `${from} 팩을 풀고 ${to}(으)로 다시 패킹합니다(${level}).`,

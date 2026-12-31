@@ -177,7 +177,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   A second Ctrl-C quits at once (unix `_exit(130)`; Windows the default handler), the first prints
   "cancelling... (press Ctrl-C again to quit now)"; the `.part` stays (`stale_parts`).
 - `crates/ps4-fpkg-helper` (`ps5/build-helper.sh`, `ps5/helper_entry.c`): the PS4 and PS5 package writers as a PS5 payload of its own, which ps5-app-dumper embeds
-  and starts: `begin`/`finish` (a game in two parts, its executables added once decrypted), `begin-update`/`finish-update`, `addon`, `begin-ps5`/`finish-ps5`/`addon-ps5` (core `ps5_parts`), `owned` (the unlock-only DLC
+  and starts: `begin`/`finish` (a game in two parts, its executables added once decrypted), `begin-update`/`finish-update`, `addon`, `begin-ps5`/`finish-ps5`/`addon-ps5` (core `ps5_parts`), `owned` (the unlock-only DLC, and by name those with files that are not installed,
   of a title the console lists as owned, core `entitlements`). A change to it needs the ELF copied to ps5-app-dumper's `assets/fpkg/`.
 - `crates/ps5-dump-forge-ps5`: the payload's global allocator (`Pool`, installed by the CLI only for
   the PS5 and musl, the static Linux CLI; musl's gain unmeasured): freed blocks of 64 B..4 MiB kept in power-of-two classes, since the PS5 libc serializes
@@ -250,7 +250,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   replaces `transport-tauri.tsx`, `main-http.tsx` runs `launcher.ts`
   (start the payload via elfldr) and `appcache.ts` first.
   Shell: `App.tsx` (the side rail of screens (Build, Queue, Transfer, Workbench, Storage, Connect, Settings, Install), its foot; L2/R2), `prefs.tsx` (`forge.ui`: theme, scheme, rail,
-  advanced folds, the replace switch, the default output folder, the last source folder, the last FPKG Kraken level picked).
+  advanced folds, Show packs selection (`packsShown`: it or the advanced folds), the replace switch, the default output folder, the last source folder, the last FPKG Kraken level picked).
   Build screen (`app/src/build/`; Convert and Pack merged): `Build.tsx` (folds `STEPS`, the summary, the space
   line, Build / Add to queue), `steps.ts` (the step contract), `packs.tsx` (the Target step: packs and format,
   levels, the result panel, output), `backport.tsx` (the Backport step), `options.tsx` (Restore metadata,
@@ -276,11 +276,11 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   details, the pairing wait, Add SMB / FTP / NFS; File Transfer and Send open the Transfer screen), `ConnectHelp.tsx` (How to connect), `useConnectState.ts` (polls
   `connect_state`; selectors `useOnlineCount`, `useRemoteJobs` (kept until its JSON text changes) and
   `useSavedNames` (kept until a name or address changes); `common.tsx`'s `useFreeSpace` (the free-space line, Build's and Workbench's), `usePeerPath`/`useDeviceName` read
-  names only, so a poll that changes nothing re-renders nothing). `Picker.tsx`: the tabbed picker (a tab per online device; this device's bookmarks on its tab).
+  names only, so a poll that changes nothing re-renders nothing). `Picker.tsx`: every picker: which one opens (`wayOf`) and the built-in tabbed one (a tab per online device; this device's bookmarks on its tab).
   Settings screen: `Settings.tsx` (appearance, advanced, language, output names, the PS5 notification switch).
   `app/scripts/*.mjs`: plain-node checks (`check-paths`, `check-poller`, `check-launcher`, `check-update`,
   `check-upload` (the upload URL's encoding against the server's decoder, `upload` over a mocked XHR),
-  `check-explorer` (`explorer.ts`: the fold mirrors core's `Edited` rules; the folder-merge case is checked
+  `check-naming` (`naming.ts`'s `patchName`), `check-explorer` (`explorer.ts`: the fold mirrors core's `Edited` rules; the folder-merge case is checked
   only there), `check-shoulders` (`shoulders.ts`: L2/R2 keys, tab order), `check-peers` (`peers.ts`: saved
   devices' names in paths and backend text), `smoke`); run by hand (`node scripts/<name>.mjs`; no npm
   script, not in CI).
@@ -722,8 +722,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   `onSource` (a new source, or the page emptied after a start: choices that stick kept), `Body`, `request`,
   `summary` (`SummaryLine`s, `warn` or `muted`), `findings` (why Build can't start) and `fromRequest` (a reopened request's choices, Edit and retry); a new feature is one step
   file plus one entry in `STEPS`. Target has the Packs and Format rows of
-  36px chips (`button.b-chip`, the level chips' size): Packs **None** then **More** (opened: **zstd**, **LZ4** and a small How pack
-  works; only None for a patch or additional content); a green dot marks None and FPKG as recommended. Backport
+  36px chips (`button.b-chip`, the level chips' size): Packs **None**, **zstd**, **LZ4** and a small How pack
+  works (only None for a patch or additional content), hidden by default (by user decision): shown while Settings' "Show packs
+  selection" or "Always show advanced options" is on (`packsShown`), or for a pack job reopened by Edit and retry, whose choice
+  must not be lost (hiding changes the display only: every source starts at None); a green dot marks None and FPKG as recommended. Backport
   is its own card: the Remove backport switch, off with a muted line why when it doesn't apply (no backport;
   a packed game: unpack first). Options: Restore metadata online (a green Recommended notice), Delete the
   source, the Advanced fold with Full verification. The **packs rule** (by user decision, D8) keeps packs only when the chosen kind is the game's own
@@ -742,7 +744,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   have no hover). The **Advanced** fold (`prefs.tsx` `Advanced`) holds only the chosen format's
   or mode's own options: ffpfsc's inner image, a pack's custom TOML rules (`RulesPick`, any device, in memory
   only, sent as `pack_profile`), full verification; it is gone when nothing applies, and Settings' "Always show
-  advanced options" (off by default) shows every pack and format chip (no More, no How pack works) and keeps
+  advanced options" (off by default) shows the packs row and every format chip (no More, no How pack works) and keeps
   every fold open. Delete the source is shown, not folded. No
   description text (explanations in tooltips; excepted, as phones and the PS5 have no hover: the level hints, the chosen format's line, why a switch is off): blocking findings, the summary (what the job does to packs,
   the runtime (an FPKG: left out), the index (not for an FPKG: it carries none), the unsigned executables,
@@ -1001,7 +1003,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
     a base lacking some is refused ("is not the package this patch was made from: N of M blocks it needs are not in
     it"). Refused with edits, extract, transfer, install, dlc, recover_metadata, check, compare, leave_out,
     delete_source, a network base or patch ("copy it to this device first"); the job reserves (`used_paths`) and
-    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**; for a PS4 update it takes the PS4 game as the base and merges, PS4 packages below). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC, non-PS4 `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
+    stamps the base. Workbench's Apply patch tool (`workbench/Patch.tsx`, Package group; Queue tag **Patch**; for a PS4 update it takes the PS4 game as the base and merges, PS4 packages below). Make patch (`makepatch`, `workbench/MakePatch.tsx`): the Workbench game is the base (a local non-patch, non-DLC, non-PS4 `.pkg`; Edit files' card opens it for a `.pkg` game (`onMakePatch`)); a changes folder from this device and `<base stem>-patch.pkg` beside it (`naming.ts` `patchName`: the title cut to fit 63 bytes, the title id kept, `-patch-2`, ... when taken) go to a `patch_base` convert job (`format: pkg`, Kraken level; `patch_rebuild` is CLI only); the Queue tags it Make patch.
     Building a patch (issue #117; `patch_build.rs`, CLI `convert <folder> --patch-base <base.pkg> --to pkg [--patch-rebuild]`, a
     local folder and base, refused with every other mode, `patch_build::refusal`; a PS4 update folder is a merge instead, PS4 packages below): the vendor builder writes the
     full target beside the output in delta mode (`delta.rs`: the base's stored image copied block for block, the
@@ -1032,7 +1034,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   gains it. It names no content ID: `ps4::input` takes `CONTENT_ID` from `param.sfo` (Build offers FPKG only with one). Targets: a game (or a merged one) into folder, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`, or FPKG = a PS4 fake package
   (`ps4::package`: `ps4_pkg_write::write`, its `pfs_image.dat` PFSC zlib-compressed per 64 KiB block at the Kraken level's
   mapping (`ps4::zlib_level`: smallest 9, balanced 6, fast 1, `stored` every block stored, LibOrbisPkg's bytes; a block kept
-  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
+  compressed only when it saves 5% and passes `console_safe`, a block `ffpfsc_block::incompressible` rules out stored untried; blocks compressed on every core in order (as MkPFS; Sony's orbis-pub-cmd, which PSVIETHOA drives, makes the same per-block layout; LibOrbisPkg stores every block); vendor patches 0034, 0036; `stored` is the fallback; Build's and Edit's level chips, hints worded for zlib (`target.ps4Kraken`)), read back and compared, local output only, `.part` + no-replace publish; the package keeps the game's PlayGo chunks, scenarios and labels (`sce_sys/playgo-chunk.dat` or `sce_sys/app/`'s, the one with more chunks; every chunk initial over an equal slice; vendor patch 0050, issue #139; under two the one-chunk table; a game waits for chunks that are missing) and gives each `sce_sys/trophy/trophyNN.trp` a container entry (0040; not in the image), but for a dump's extra `trophy00.trp` (one file more than `npbind.dat` names sets, byte for byte `trophy01.trp`), left out and logged, by an Edit rebuild too (its entry would stop the game); a dumper's `decrypted/` copies left out, but not by an Edit rebuild; the free-space
   preflight still asks for every block stored); an add-on
   into a folder, or its folder into a PS4 package (type AC, vendor patch 0038: LibOrbisPkg's `pkg_ps4_ac_data` byte for byte, compared by hand; always a debug licence, with the entitlement key of its `license.info`, else zeros; its `.pkg` reads without `param.sfo`, so into a folder only). Skipped for PS4: zstd/LZ4 packs, backport, the AMPR runtime and index, module-case fixes,
   Sony metadata, DLC packages and strip (`OPTIONS`: given any of those it is a finding; the UI hides them). Refusals: an update
@@ -1305,8 +1307,12 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   explorer's and the Transfer screen's panes): while a paired peer or saved NAS is online, one modal with a tab per
   device, this device first, then each online peer (`flink://<key_id>`) and each online saved NAS
   (`smb://`, `ftp://`, `nfs://<host>[:port]`, `nasRoot`), for sources and outputs alike (on another device's tab archives are listed greyed out,
-  not pickable, issue #20; one short note above the list, `picker.netOnlyHere`); Edit's Add lists peers only (`peersOnly`). No system dialog on any platform (by user decision; `tauri-plugin-dialog`
-  removed): the desktop's local tab lists Tauri `local_roots` (home and the volume folders, Windows A: to Z:, Linux
+  not pickable, issue #20; one short note above the list, `picker.netOnlyHere`); Edit's Add lists peers only (`peersOnly`). **System dialog** (by user decision; the
+  desktop app only, `PickerBackend.system`, Tauri `pick_system`, `system_dialog.rs` over `rfd`): opt-in, Settings' "Use the system file picker"
+  (off by default, its hint names what the dialog can't show). It can't show other devices, NAS or bookmarks, and only macOS takes a file or a folder in one dialog, so
+  `wayOf` asks first (`Ways`) for a source (`folderToo`: This device on macOS, Game folder / Image or archive elsewhere, or Built-in picker) and for
+  any pick with tabs; a pick starting on another device opens the built-in one, any other the system dialog at once, and one that fails falls back
+  to the built-in one. The desktop's local tab lists Tauri `local_roots` (home and the volume folders, Windows A: to Z:, Linux
   also every disk filesystem in `/proc/self/mountinfo` (issue #52; ponytail: named by its folder, not its label), each
   folder once at its real path, that open and that `list_dir` doesn't refuse; existence only, one thread each, 1.5 s for all; ponytail: a
   stalled root's thread is left running), a root listed only when opened. A source is one **[disc] Pick** button (by user request; Build, Edit) in the
@@ -1650,9 +1656,10 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   format copy follow ShadowMountPlus 1.7's README and release notes. The page's QR code lives on the Connect screen (web build).
 - Settings (the last screen, `app/src/Settings.tsx`; by user decision): **Appearance** (theme dark /
   light, colour scheme (ten swatches, cobalt first), the UI language select: System + each language), **Advanced**
-  ("Always show advanced options": every Build fold open; the bundled ampr-emu-ng's version, from the session's
+  ("Always show advanced options": every Build fold open; "Show packs selection", off by default: Build's packs row and
+  Output names' `{pack}` chip, on and disabled while the first is on; the bundled ampr-emu-ng's version, from the session's
   `bundled_ng_version`, Tauri `bundled_ng_version`; "Replace ampr_emu with ampr-emu-ng", on by default, sent as
-  `replace_ampr_emu`; "Merge the update beside a game" (`autoMergeUpdate`), on by default; on the PS5 "Show installed games", off by default: Roots above), **Output** (the output folder, `defaultOutputDir`, set here or by the last one picked (`useOutput.choose`); the output pickers (`PickOptions.output`) keep their last browsed folder apart from the source ones: empty, or a local one that is gone, is the
+  `replace_ampr_emu`; "Merge the update beside a game" (`autoMergeUpdate`), on by default; in the app "Use the system file picker", off by default: Pickers above; on the PS5 "Show installed games", off by default: Roots above), **Output** (the output folder, `defaultOutputDir`, set here or by the last one picked (`useOutput.choose`); the output pickers (`PickOptions.output`) keep their last browsed folder apart from the source ones: empty, or a local one that is gone, is the
   game's folder (an installed game's `/data/homebrew`)), **Output names** (issue #33; the naming template, below) and, on the PS5 web build, the
   saved job-end notification switch.
 - UI languages: English (the fallback), Russian, Simplified Chinese (`zh`), German, Spanish, French,
@@ -1691,7 +1698,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   storage falls back to the system languages), the bookmarks (`forge.shortcuts` in
   `localStorage`, the old shortcuts' key, issue #18; unreadable storage is none), the output naming (`forge.naming`, issue #33; unreadable or invalid is the default), the UI
   preferences (`forge.ui`, `prefs.tsx`, by user decision, D1: theme, scheme, collapsed rail, "Always show advanced
-  options", "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", Settings' default output folder (`defaultOutputDir`) and the last game's folder
+  options", "Show packs selection" (`showPacks`), "Replace ampr_emu with ampr-emu-ng", sent per request as `replace_ampr_emu`, "Show installed games", "Use the system file picker" (`systemPicker`), Settings' default output folder (`defaultOutputDir`) and the last game's folder
   (`lastSourceDir`), the last FPKG Kraken level picked (`krakenLevel`, the default next time in Build, Edit's `.pkg` rebuild and Apply patch); unreadable storage is the defaults) and the PS5 Settings notification switch (kept by the server on the console as `notifications.off`; by
   user decision). Defaults: Build's None + fpkg (`.pkg`) for every source (D8: a packed game is decoded unless its
   own kind is picked; picker order Folder, fpkg, then under More exfat, ffpkg, ffpfsc, ffpfs), exfat inside a `.ffpfsc` in the UI (by user decision; core and CLI keep ffpkg; Build's Advanced fold), at zlib
@@ -1713,7 +1720,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
 - The Tauri app has no HTTP sidecar and no `tauri-plugin-fs`; the capability grants only the app's
   commands (`build.rs` `COMMANDS` and `capabilities/default.json` list the same ones, removed commands such as
   `library_scan`/`library_cover` and the old `connect_send`/`connect_fetch`/`connect_cancel`/`connect_remote_list`
-  gone from both) and event listening (no dialog plugin: every picker is `Picker.tsx`). The web UI is a separate build served by `serve`.
+  gone from both) and event listening (no dialog plugin: the system dialog is the app's own `pick_system`). The web UI is a separate build served by `serve`.
 - Verification: fast by default everywhere (every structural check + seeded BLAKE3 sample of 8 MiB
   slices), full is opt-in (`full_verify`, `--full-verify`, the "Full verification" switch). A fast `.pkg`
   also samples the builder's own block sweep and `playgo-chunk.crc` check (the builder's `BuildControl::sample`, upstream's, with the job's seed).
@@ -1921,7 +1928,8 @@ FORGE_DEBUG_API=1 ps5/build.sh                 # bring-up build with POST /api/d
   channel (1.100.0), `rust-version`, `ps5/Dockerfile`'s image and `RUSTUP_TOOLCHAIN`, `scripts/test-freebsd.sh`; bumped
   together. Every CI and release job that builds Rust on a runner installs exactly it (no `rustup update`), fuzz too
   (`RUSTC_BOOTSTRAP=1`, no nightly), and the PS5 jobs build in that image; action tags and `*-latest` runners stay
-  unpinned.
+  unpinned. `retry.yml` reruns a CI or Release run whose only failed jobs are macOS ones GitHub found no runner for
+  (cancelled after 15 min), at most 5 times.
 - Keep code small and boring (stdlib first, no speculative abstractions; `// ponytail:` notes name
   the ceiling of a deliberate shortcut).
 - Changes to `vendor/` go into a new numbered patch in `vendor/patches/` and `vendor/README.md`.

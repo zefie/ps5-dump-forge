@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { api, jobNotifications, pick, runtimePlatform } from "./api";
+import { api, jobNotifications, pick, runtimePlatform, web } from "./api";
 import { CardHead } from "./common";
 import { getChoice, type Lang, LANGS, setLang, useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
@@ -21,7 +21,7 @@ import {
   type NamePart,
   type NamingProblem,
 } from "./naming";
-import { SCHEMES, setPrefs, usePrefs, type Theme } from "./prefs";
+import { packsShown, SCHEMES, setPrefs, usePrefs, type Theme } from "./prefs";
 import { useNaming } from "./target";
 
 const THEMES: Theme[] = ["dark", "light"];
@@ -123,6 +123,39 @@ export function Settings(props: { shown: boolean }) {
             <span className="switch-track" aria-hidden="true" />
           </span>
         </label>
+        <label className="settings-row">
+          <span className="settings-text">
+            <span className="settings-label">{S.showPacks}</span>
+            <span className="muted hint">{S.showPacksHint}</span>
+          </span>
+          <span className="switch">
+            <input
+              type="checkbox"
+              className="visually-hidden"
+              checked={packsShown(prefs)}
+              disabled={prefs.advancedOpen}
+              onChange={(e) => setPrefs({ showPacks: e.target.checked })}
+            />
+            <span className="switch-track" aria-hidden="true" />
+          </span>
+        </label>
+        {!web && (
+          <label className="settings-row">
+            <span className="settings-text">
+              <span className="settings-label">{S.systemPicker}</span>
+              <span className="muted hint">{S.systemPickerHint}</span>
+            </span>
+            <span className="switch">
+              <input
+                type="checkbox"
+                className="visually-hidden"
+                checked={prefs.systemPicker}
+                onChange={(e) => setPrefs({ systemPicker: e.target.checked })}
+              />
+              <span className="switch-track" aria-hidden="true" />
+            </span>
+          </label>
+        )}
         {/* The replace switch is sent with every Build request as `replace_ampr_emu`. */}
         {ng && (
           <div className="settings-row">
@@ -219,6 +252,7 @@ function OutputCard() {
 function NamingCard(props: { shown: boolean }) {
   const t = useMessages().naming;
   const naming = useNaming();
+  const prefs = usePrefs();
   const [draft, setDraft] = useState(naming);
   // Reset, or a save from elsewhere in this page: the box follows the saved template.
   const seen = useRef(naming);
@@ -350,7 +384,7 @@ function NamingCard(props: { shown: boolean }) {
         </p>
       )}
       <div className="naming-parts" role="group" aria-label={t.partsLabel}>
-        {PARTS.map((p) => (
+        {PARTS.filter((p) => p !== "pack" || packsShown(prefs) || draft.includes("{pack}")).map((p) => (
           <button
             type="button"
             key={p}

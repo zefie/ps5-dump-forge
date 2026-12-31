@@ -15,6 +15,8 @@ export type Prefs = {
   scheme: Scheme;
   railCollapsed: boolean;
   advancedOpen: boolean;
+  /** Offer ZSTD/LZ4 packs in Build (read through `packsShown`). */
+  showPacks: boolean;
   /** Replace a game's ampr_emu with the bundled ampr-emu-ng: sent with every Build request as
    * `replace_ampr_emu` (PLAN.md D1). */
   replaceAmprEmu: boolean;
@@ -30,12 +32,14 @@ export type Prefs = {
   defaultOutputDir: string;
   /** The folder of the last game opened, so a source picker starts there; empty starts at the drives. */
   lastSourceDir: string;
+  /** The app: pick with the system's own dialog; off (the default): always Forge's picker. */
+  systemPicker: boolean;
   /** The last FPKG Kraken level picked: the default next time (unset: the platform's). */
   krakenLevel?: KrakenLevel;
 };
 
 const KEY = "forge.ui";
-const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, replaceAmprEmu: true, autoMergeUpdate: true, buildDlc: true, dlcFriendlyNames: false, installedGames: false, defaultOutputDir: "", lastSourceDir: "" };
+const DEFAULTS: Prefs = { theme: "dark", scheme: "cobalt", railCollapsed: false, advancedOpen: false, showPacks: false, replaceAmprEmu: true, autoMergeUpdate: true, buildDlc: true, dlcFriendlyNames: false, installedGames: false, defaultOutputDir: "", lastSourceDir: "", systemPicker: false };
 
 function load(): Prefs {
   try {
@@ -45,6 +49,7 @@ function load(): Prefs {
       scheme: SCHEMES.includes(v.scheme) ? v.scheme : "cobalt",
       railCollapsed: v.railCollapsed === true,
       advancedOpen: v.advancedOpen === true,
+      showPacks: v.showPacks === true,
       replaceAmprEmu: v.replaceAmprEmu !== false,
       autoMergeUpdate: v.autoMergeUpdate !== false,
       buildDlc: v.buildDlc !== false,
@@ -52,6 +57,7 @@ function load(): Prefs {
       installedGames: v.installedGames === true,
       defaultOutputDir: typeof v.defaultOutputDir === "string" ? v.defaultOutputDir : "",
       lastSourceDir: typeof v.lastSourceDir === "string" ? v.lastSourceDir : "",
+      systemPicker: v.systemPicker === true,
       krakenLevel: ["fast", "balanced", "smallest", "stored"].includes(v.krakenLevel) ? v.krakenLevel : undefined,
     };
   } catch {
@@ -80,6 +86,9 @@ export function setPrefs(patch: Partial<Prefs>) {
   }
   subs.forEach((f) => f());
 }
+
+/** Whether packs are offered as a choice: always with "Always show advanced options". */
+export const packsShown = (p: Prefs): boolean => p.showPacks || p.advancedOpen;
 
 /** A PS5 root listing without `/user/app` while Settings' installed games switch is off (a computer's root stays). */
 export const shownRoots = <L extends { entries: { path: string }[] }>(l: L, platform: string): L =>

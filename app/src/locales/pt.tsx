@@ -524,6 +524,10 @@ const pt: Messages = {
   picker: {
     devices: "Dispositivos",
     thisDevice: "Este dispositivo",
+    gameFolder: "Pasta do jogo",
+    imageFile: "Imagem ou arquivo compactado",
+    builtIn: "Seletor integrado",
+    builtInHint: "Dispositivos pareados, NAS, favoritos",
     drives: "Unidades",
     location: "Local",
     parent: "Pasta acima",
@@ -1329,6 +1333,10 @@ const pt: Messages = {
     advancedOpen: "Sempre mostrar as opções avançadas",
     advancedHint:
       "Mostra todos os pacotes e formatos, sem “Mais”, e mantém todas as seções abertas. Desative para manter Criar curto.",
+    showPacks: "Mostrar a seleção de pacotes",
+    showPacksHint: "Permite empacotar um jogo com ZSTD ou LZ4 em Criar. Sempre ativado com “Sempre mostrar as opções avançadas”.",
+    systemPicker: "Usar o seletor de arquivos do sistema",
+    systemPickerHint: "Ao escolher, abre a janela de arquivos deste computador. Ela não mostra dispositivos pareados, NAS e outros dispositivos de rede salvos em Conectar, nem favoritos; para eles, o seletor integrado também é oferecido.",
     bundled: (version: string) => `${version} (incluído)`,
     replaceAmprEmu: "Substituir o ampr_emu pelo ampr-emu-ng",
     autoMergeUpdate: "Mesclar a atualização ao lado do jogo",
@@ -1437,9 +1445,9 @@ const pt: Messages = {
     deletedDlc: "Cada pasta de DLC também é excluída depois que o pacote dela é criado.",
     deletedPs4Pkg: "A licença, os dados PlayGo e os ícones do .pkg de PS4 podem não estar na saída: excluir a origem os perde.",
     zstdBackport:
-      "Os assets deste jogo estão empacotados com ZSTD e o índice ZSTD lista o backport: crie-o uma vez com Pacotes: Nenhum e depois remova o backport.",
+      "Os assets deste jogo estão empacotados com ZSTD e o índice ZSTD lista o backport: crie-o uma vez sem pacotes e depois remova o backport.",
     lz4Backport:
-      "Os assets deste jogo estão empacotados com LZ4 e o manifesto LZ4 lista o backport: crie-o uma vez com Pacotes: Nenhum e depois remova o backport.",
+      "Os assets deste jogo estão empacotados com LZ4 e o manifesto LZ4 lista o backport: crie-o uma vez sem pacotes e depois remova o backport.",
     backportLeftOut: (n: number) =>
       plural(n, {
         one: `${num(n)} biblioteca de backport fica fora de fakelib/.`,
@@ -1529,7 +1537,7 @@ const pt: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
     sumKeepZstd: "Os pacotes ZSTD são mantidos byte a byte.",
     sumKeepLz4: "Os pacotes LZ4 são mantidos byte a byte.",
-    sumKeepPlain: "Nenhum pacote é criado: os arquivos do jogo são convertidos como estão.",
+    sumKeepPlain: "Os arquivos do jogo são convertidos como estão.",
     sumUnpack: (engine: string) => `Os pacotes ${engine} são gravados de volta como arquivos comuns.`,
     sumPack: (engine: string, level: string) => `Os arquivos do jogo são empacotados em volumes ${engine} (${level}).`,
     sumRepack: (from: string, to: string, level: string) => `Os pacotes ${from} são decodificados e empacotados de novo com ${to} (${level}).`,

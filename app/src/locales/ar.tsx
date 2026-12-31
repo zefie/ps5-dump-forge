@@ -609,6 +609,10 @@ const ar: Messages = {
   picker: {
     devices: "الأجهزة",
     thisDevice: "هذا الجهاز",
+    gameFolder: "مجلد اللعبة",
+    imageFile: "صورة أو أرشيف",
+    builtIn: "المنتقي المدمج",
+    builtInHint: `الأجهزة المقترنة و${iso("NAS")} والإشارات المرجعية`,
     drives: "محركات الأقراص",
     location: "الموقع",
     parent: "المجلد الأعلى",
@@ -1424,6 +1428,10 @@ const ar: Messages = {
     advancedOpen: "إظهار الخيارات المتقدمة دائمًا",
     advancedHint:
       "يعرض كل الحزم والصيغ دون «المزيد»، ويُبقي كل الأقسام المطوية مفتوحة. أوقفه ليبقى «البناء» قصيرًا.",
+    showPacks: "إظهار اختيار الحزم",
+    showPacksHint: "يتيح حزم اللعبة بـ ZSTD أو LZ4 في «البناء». مفعّل دائمًا مع «إظهار الخيارات المتقدمة دائمًا».",
+    systemPicker: "استخدام منتقي ملفات النظام",
+    systemPickerHint: `يفتح نافذة الملفات الخاصة بهذا الكمبيوتر عند الاختيار. لا تعرض الأجهزة المقترنة ولا ${iso("NAS")} وأجهزة الشبكة الأخرى المحفوظة في «الاتصال» ولا الإشارات المرجعية؛ ولهذه يُعرض أيضًا المنتقي المدمج عند الاختيار.`,
     bundled: (version: string) => `${version} (مضمّنة)`,
     replaceAmprEmu: "استبدال ampr_emu بـ ampr-emu-ng",
     autoMergeUpdate: "دمج التحديث الموجود بجانب اللعبة",
@@ -1533,9 +1541,9 @@ const ar: Messages = {
     deletedDlc: "يُحذف كل مجلد DLC أيضًا بعد بناء حزمته.",
     deletedPs4Pkg: "قد لا يحتوي الناتج على ترخيص حزمة PS4 وبيانات PlayGo والأيقونات: حذف المصدر يفقدها.",
     zstdBackport:
-      "أصول هذه اللعبة محزومة بـ ZSTD وفهرس ZSTD يتضمّن الباكبورت: ابنِها مرة واحدة بخيار «الحزم: بلا»، ثم أزل الباكبورت.",
+      "أصول هذه اللعبة محزومة بـ ZSTD وفهرس ZSTD يتضمّن الباكبورت: ابنِها مرة واحدة دون حزم، ثم أزل الباكبورت.",
     lz4Backport:
-      "أصول هذه اللعبة محزومة بـ LZ4 وبيان LZ4 يتضمّن الباكبورت: ابنِها مرة واحدة بخيار «الحزم: بلا»، ثم أزل الباكبورت.",
+      "أصول هذه اللعبة محزومة بـ LZ4 وبيان LZ4 يتضمّن الباكبورت: ابنِها مرة واحدة دون حزم، ثم أزل الباكبورت.",
     backportLeftOut: (n: number) => `يُستبعد من ⁦fakelib/⁩ ${count(n, BACKPORT_LIBS)}.`,
     // Build.tsx: what moved to Workbench, and its Dump check
     dlcMoved: "تتوفر أدوات إضافية في منضدة العمل.",
@@ -1612,7 +1620,7 @@ const ar: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}، ${engine} ${n}`,
     sumKeepZstd: "تُبقى حزم ZSTD بايتًا ببايت.",
     sumKeepLz4: "تُبقى حزم LZ4 بايتًا ببايت.",
-    sumKeepPlain: "لا تُنشأ حزم: تُحوَّل ملفات اللعبة كما هي.",
+    sumKeepPlain: "تُحوَّل ملفات اللعبة كما هي.",
     sumUnpack: (engine: string) => `تُعاد كتابة حزم ${engine} ملفاتٍ عادية.`,
     sumPack: (engine: string, level: string) => `تُحزم ملفات اللعبة في أجزاء ${engine} (${level}).`,
     sumRepack: (from: string, to: string, level: string) => `تُفك حزم ${from} وتُحزم من جديد بـ ${to} (${level}).`,

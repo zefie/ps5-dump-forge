@@ -510,6 +510,10 @@ const de: Messages = {
   picker: {
     devices: "Geräte",
     thisDevice: "Dieses Gerät",
+    gameFolder: "Spielordner",
+    imageFile: "Image oder Archiv",
+    builtIn: "Integrierte Auswahl",
+    builtInHint: "Gekoppelte Geräte, NAS, Lesezeichen",
     drives: "Laufwerke",
     location: "Ort",
     parent: "Übergeordneter Ordner",
@@ -1318,6 +1322,10 @@ const de: Messages = {
     advancedOpen: "Erweiterte Optionen immer anzeigen",
     advancedHint:
       "Zeigt alle Pakete und Formate ohne „Mehr“ und hält alle eingeklappten Bereiche offen. Schalten Sie es aus, damit Erstellen kurz bleibt.",
+    showPacks: "Paketauswahl anzeigen",
+    showPacksHint: "Damit können Sie ein Spiel in Erstellen mit ZSTD oder LZ4 packen. Mit „Erweiterte Optionen immer anzeigen“ immer eingeschaltet.",
+    systemPicker: "Dateiauswahl des Systems verwenden",
+    systemPickerHint: "Öffnet beim Auswählen den Dateidialog dieses Computers. Gekoppelte Geräte, in Verbinden gespeicherte NAS und andere Netzwerkgeräte sowie Lesezeichen zeigt er nicht; dafür wird beim Auswählen auch die integrierte Auswahl angeboten.",
     bundled: (version: string) => `${version} (mitgeliefert)`,
     replaceAmprEmu: "ampr_emu durch ampr-emu-ng ersetzen",
     autoMergeUpdate: "Update neben einem Spiel einfügen",
@@ -1422,9 +1430,9 @@ const de: Messages = {
     deletedDlc: "Auch jeder DLC-Ordner wird gelöscht, sobald sein Paket erstellt ist.",
     deletedPs4Pkg: "Lizenz, PlayGo-Daten und Symbole der PS4-.pkg fehlen möglicherweise in der Ausgabe: Mit der Quelle gehen sie verloren.",
     zstdBackport:
-      "Die Assets dieses Spiels sind mit ZSTD gepackt und sein ZSTD-Index listet den Backport: Erstellen Sie es zuerst einmal mit „Pakete: Keine“ und entfernen Sie dann den Backport.",
+      "Die Assets dieses Spiels sind mit ZSTD gepackt und sein ZSTD-Index listet den Backport: Erstellen Sie es zuerst einmal ohne Pakete und entfernen Sie dann den Backport.",
     lz4Backport:
-      "Die Assets dieses Spiels sind mit LZ4 gepackt und sein LZ4-Manifest listet den Backport: Erstellen Sie es zuerst einmal mit „Pakete: Keine“ und entfernen Sie dann den Backport.",
+      "Die Assets dieses Spiels sind mit LZ4 gepackt und sein LZ4-Manifest listet den Backport: Erstellen Sie es zuerst einmal ohne Pakete und entfernen Sie dann den Backport.",
     backportLeftOut: (n: number) =>
       plural(n, {
         one: `${num(n)} Backport-Bibliothek bleibt aus fakelib/ heraus.`,
@@ -1513,7 +1521,7 @@ const de: Messages = {
     levelLabel: (level: string, engine: string, n: number) => `${level}, ${engine} ${n}`,
     sumKeepZstd: "Die ZSTD-Pakete bleiben Byte für Byte erhalten.",
     sumKeepLz4: "Die LZ4-Pakete bleiben Byte für Byte erhalten.",
-    sumKeepPlain: "Es werden keine Pakete erstellt: Die Dateien des Spiels werden konvertiert, wie sie sind.",
+    sumKeepPlain: "Die Dateien des Spiels werden konvertiert, wie sie sind.",
     sumUnpack: (engine: string) => `Die ${engine}-Pakete werden als normale Dateien zurückgeschrieben.`,
     sumPack: (engine: string, level: string) => `Die Dateien des Spiels werden in ${engine}-Volumes gepackt (${level}).`,
     sumRepack: (from: string, to: string, level: string) => `Die ${from}-Pakete werden entpackt und mit ${to} neu gepackt (${level}).`,
