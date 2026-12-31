@@ -135,6 +135,8 @@ export interface ConvertRequest {
   patch_base?: string | null;
   /** A PS4 update source, into a .pkg: its game's finished .pkg on this device; the update becomes a package of its own for that one. */
   update_for?: string | null;
+  /** Make the output's folder (with `dlc`: `output` itself) and the one above it when missing; on this device. */
+  make_folder?: boolean;
   /** A PS4 folder or image marked as an update is the whole game with its update installed. */
   whole_game?: boolean;
   /** With `patch_base` and a folder source: rebuild the whole patch (CLI only; the UI never sets it). */

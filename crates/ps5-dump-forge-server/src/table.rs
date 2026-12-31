@@ -210,6 +210,7 @@ mod tests {
             leave_out: Vec::new(),
             patch_base: None,
             update_for: None,
+            make_folder: false,
             patch_rebuild: false,
             whole_game: false,
             strip_dlc_emu: false,

@@ -351,6 +351,10 @@ pub struct ConvertRequest {
     /// difference fails the job (that DLC); no list is a `checksums not checked:` line in [`JobReport::checks`].
     #[serde(default)]
     pub verify_sums: bool,
+    /// Make the folder the output goes into (with [`Self::dlc`], `output` itself) and the one above
+    /// it when missing, on this device; taken away again, if empty, when the job fails.
+    #[serde(default)]
+    pub make_folder: bool,
     /// For an archive source that needs one. Never serialized.
     #[serde(default, skip_serializing)]
     pub archive_password: Option<ArchivePassword>,

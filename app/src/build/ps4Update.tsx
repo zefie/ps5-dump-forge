@@ -9,7 +9,7 @@ import { getPrefs, setPrefs, usePrefs } from "../prefs";
 import { withVersion } from "../target";
 import { Toggle } from "./fields";
 import { api, errorText, pick, type Inspection } from "../api";
-import { dirname, isNetwork } from "../common";
+import { basename, dirname, isNetwork, joinPath } from "../common";
 import { gameTitle, msg, useMessages } from "../i18n";
 import { Icon } from "../icons";
 import { defineStep, type BuildCtx } from "./steps";
@@ -115,12 +115,13 @@ export const ps4UpdateStep = defineStep<UpdateState>({
   },
   async laterJobs(c, s, req, taken) {
     if (!s.update || !c.updateLater) return [];
-    const output = await api.generatedOutput(s.update, "pkg", c.out.dir, taken, null, null, withVersion(getNaming()));
+    const named = await api.generatedOutput(s.update, "pkg", c.out.dir, taken, null, null, withVersion(getNaming()));
     return [
       {
         source: s.update,
         format: "pkg",
-        output,
+        output: c.folder ? joinPath(joinPath(c.folder, "Updates"), basename(named)) : named,
+        ...(c.folder && { make_folder: true }),
         update_for: req.output,
         compression_threads: null,
         inner: null,

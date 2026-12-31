@@ -45,6 +45,8 @@ export interface DeriveCtx {
 export interface BuildCtx extends DeriveCtx {
   jobs: Job[];
   out: Output;
+  /** The game's own folder, when its update or DLC are packaged with it: `Updates` and `DLC` go in there, as ps5-app-dumper lays them out. Else null. */
+  folder: string | null;
   /** What the output is named from: a PS4 update when one is merged in (its version), else the source. */
   nameSource: string | null;
   openWorkbench: (tool: ToolId, path?: string) => void;

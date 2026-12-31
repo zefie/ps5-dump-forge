@@ -4,7 +4,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 
 import type { Format, InnerFormat, KrakenLevel } from "../api";
 import { AC_TARGETS, LEVEL_OF, LZ4_PACK_FORMATS, TARGETS, ZSTD_PACK_FORMATS, type Engine, type PackLevel } from "./formats";
-import { basename, classify, kindLabel, useKrakenLevel, usePeerPath } from "../common";
+import { basename, classify, joinPath, kindLabel, useKrakenLevel, usePeerPath } from "../common";
 import { msg, useMessages } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { jobType } from "../jobs";
@@ -36,12 +36,12 @@ const BASIC: Format[] = ["folder", "lz4", "pkg"];
 /** The request's format: LZ4's packed folder is a folder with `lz4: "pack"`. */
 const requestFormat = (f: Format): Format => (f === "lz4" ? "folder" : f);
 
-function OutputLine({ out }: { out: Output }) {
+function OutputLine({ out, folder }: { out: Output; folder: string | null }) {
   const shown = usePeerPath();
   const name = out.generate ? out.name : out.named.name;
   const bm = useMessages().build;
   if (!out.output || !name) return <>{bm.naming}</>;
-  return bm.output(name, shown(out.dir));
+  return bm.output(name, shown(folder ?? out.dir));
 }
 
 const sameJobs = (c: BuildCtx) =>
@@ -53,7 +53,7 @@ const sameJobs = (c: BuildCtx) =>
       (jobType(j.request) === "convert" || jobType(j.request) === "pack"),
   );
 const collides = (c: BuildCtx) =>
-  !c.out.generate && c.jobs.some((j) => !j.result && j.request?.output === c.out.target);
+  !c.out.generate && c.jobs.some((j) => !j.result && j.request?.output === (c.folder ? joinPath(c.folder, basename(c.out.target)) : c.out.target));
 
 const zstdPacked = (c: DeriveCtx) => !!c.ins?.zstd_packed;
 const lz4Packed = (c: DeriveCtx) => !!c.ins?.lz4?.packed;
@@ -367,7 +367,7 @@ export const packsStep = defineStep<PacksState>({
             {engine && <RulesPick value={state.rules} onChange={(p) => set({ rules: p })} />}
           </Advanced>
         )}
-        <OutputField out={ctx.out} source={ctx.nameSource} prefix="b" />
+        <OutputField out={ctx.out} folder={ctx.folder} source={ctx.nameSource} prefix="b" />
         <div className="field build-generate">
           <GenerateSwitch out={ctx.out} source={ctx.nameSource} />
         </div>
@@ -403,7 +403,7 @@ export const packsStep = defineStep<PacksState>({
     // Unsigned executables don't block the build: a plain line, before Output.
     if (c.ins && !c.ins.patch && c.ins.unsigned?.length) lines.push({ text: msg().common.unsigned(c.ins.unsigned.length) });
     if (c.ins?.ps4_kind) lines.push({ text: bm.ps4Note, tone: "muted" });
-    lines.push({ text: <OutputLine out={c.out} /> });
+    lines.push({ text: <OutputLine out={c.out} folder={c.folder} /> });
     const fmt = requestFormat(c.format);
     if (!packing(c.packs) && fmt === "ffpfsc") lines.push({ text: bm.sumInside(kindLabel(s.inner), s.ffpfscLevel), tone: "muted" });
     const warn = c.ins ? c.ins.findings.filter((l) => classify(l).formats?.includes(c.format)).length : 0;

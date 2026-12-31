@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, buildable, errorText, type ConvertRequest, type EstimateKind, type InspectFile, type Inspection, type JobId, type KrakenLevel, type PackEstimate } from "../api";
 import { LEVEL_OF, size, TARGETS } from "./formats";
-import { basename, classify, Dots, isNas, isWithin, onDeleted, Prose, type SourceSelection, SourceCard, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
+import { basename, classify, Dots, isNas, isNetwork, isWithin, joinPath, onDeleted, Prose, type SourceSelection, SourceCard, useFreeSpace, useKrakenLevel, usePeerPath } from "../common";
 import { dateTime, gameTitle, useMessages } from "../i18n";
 import { Icon } from "../icons";
 import { jobType, type Action, type Job } from "../jobs";
@@ -13,7 +13,7 @@ import { inspectSource } from "../password";
 import { useQueueHeld } from "../queueHeld";
 import { running, useOutput } from "../target";
 import { backportStep } from "./backport";
-import { dlcBesideStep } from "./dlcBeside";
+import { builds as buildsDlc, dlcBesideStep } from "./dlcBeside";
 import { fromWorkbenchStep } from "./fromWorkbench";
 import { ps4ApartStep } from "./ps4Apart";
 import { ps4UpdateStep, type UpdateState } from "./ps4Update";
@@ -213,7 +213,11 @@ export function Build(props: {
   // A package of its own names itself: the output is the game's.
   const update = derived.updateLater ? null : merge.update;
   const nameSource = update ?? source;
-  const ctx: BuildCtx = { ...derived, jobs: props.jobs, out, nameSource, openWorkbench: props.openWorkbench };
+  // With its update or DLC a game gets a folder of its own, named as its package; one it is in already is used.
+  const stem = basename(out.target).replace(/\.pkg$/i, "");
+  const grouped = !!stem && !!out.dir && !isNetwork(out.dir) && !ins?.additional_content && (derived.updateLater || (active.includes(dlcBesideStep) && buildsDlc(derived)));
+  const folder = !grouped ? null : basename(out.dir) === stem ? out.dir : joinPath(out.dir, stem);
+  const ctx: BuildCtx = { ...derived, jobs: props.jobs, out, folder, nameSource, openWorkbench: props.openWorkbench };
 
   // The (format, pack kind) the output was last named for: a change names it again.
   const named = useRef<string | null>(null);
@@ -486,7 +490,8 @@ export function Build(props: {
     const base: ConvertRequest = {
       source,
       format: "folder",
-      output: target,
+      output: folder ? joinPath(folder, basename(target)) : target,
+      ...(folder && { make_folder: true }),
       compression_threads: null,
       inner: null,
       remove_backport: false,

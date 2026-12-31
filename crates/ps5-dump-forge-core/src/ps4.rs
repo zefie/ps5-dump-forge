@@ -800,6 +800,21 @@ mod tests {
         req.update_for = Some(again);
         run(&req).unwrap();
 
+        // Into folders of its own, which go again when the job fails.
+        let nested = dir.join("Game/Updates/update.pkg");
+        let mut req = request(&src, "pkg", &nested);
+        req.update_for = Some(out.clone());
+        refused(&req, "output folder");
+        req.make_folder = true;
+        refused(&req, "isn't a PS4 game's package");
+        assert!(!dir.join("Game").exists());
+        req.update_for = Some(pkg.clone());
+        run(&req).unwrap();
+        assert!(is_update(&nested));
+        req.output = dir.join("none/of/these/update.pkg");
+        refused(&req, "output folder");
+        assert!(!dir.join("none").exists());
+
         // Named with its version.
         let naming = Some("[{title}]-[{title_id}]-[v{version}]");
         let named =

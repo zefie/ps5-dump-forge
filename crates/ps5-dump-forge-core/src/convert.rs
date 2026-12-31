@@ -526,12 +526,51 @@ pub(crate) fn run(req: &ConvertRequest, ctx: &Ctx) -> anyhow::Result<JobReport> 
     // U7: a failure on a drive that went away says so.
     #[cfg(target_os = "freebsd")]
     ctx.watch(&req.source);
+    let made = make_folders(req)?;
+    let undo = |e| {
+        // Empty ones only.
+        made.iter().for_each(|d| drop(std::fs::remove_dir(d)));
+        e
+    };
     #[cfg(target_os = "freebsd")]
-    return convert(req, ctx).map_err(|e| {
+    return convert(req, ctx).map_err(undo).map_err(|e| {
         crate::durable::explain_removal(e, &ctx.mounts.borrow(), crate::dest::mount_state)
     });
     #[cfg(not(target_os = "freebsd"))]
-    convert(req, ctx)
+    convert(req, ctx).map_err(undo)
+}
+
+/// The folders [`ConvertRequest::make_folder`] made, the innermost first.
+fn make_folders(req: &ConvertRequest) -> anyhow::Result<Vec<PathBuf>> {
+    let wanted = match req.dlc.is_empty() {
+        true => req.output.parent(),
+        false => Some(&*req.output),
+    };
+    let Some(wanted) = wanted.filter(|p| req.make_folder && !p.is_dir()) else {
+        return Ok(Vec::new());
+    };
+    if crate::net::is_network(wanted) {
+        return Err(preflight_failed(vec![
+            "make_folder: only on this device".to_string(),
+        ]));
+    }
+    let missing: Vec<PathBuf> = (wanted.ancestors().take(2))
+        .take_while(|p| !p.is_dir())
+        .map(Path::to_path_buf)
+        .collect();
+    let mut made = Vec::new();
+    for dir in missing.iter().rev() {
+        match std::fs::create_dir(dir) {
+            Ok(()) => made.insert(0, dir.clone()),
+            Err(e) => {
+                made.iter().for_each(|d| drop(std::fs::remove_dir(d)));
+                return Err(
+                    anyhow::Error::new(e).context(format!("output folder {}", dir.display()))
+                );
+            }
+        }
+    }
+    Ok(made)
 }
 
 /// `source` without a dumper's `decrypted/` copies.

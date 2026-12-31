@@ -1,5 +1,6 @@
 // Build's DLC step: the DLC dumped as folders beside a game (or beside a DLC folder picked by itself), each an FPKG of its own, one job queued before the game's.
 
+import { joinPath } from "../common";
 import { msg, useMessages } from "../i18n";
 import { setPrefs, usePrefs, getPrefs } from "../prefs";
 import { Toggle } from "./fields";
@@ -45,7 +46,8 @@ export const dlcBesideStep = defineStep<object>({
           {
             source: c.source!,
             format: "pkg",
-            output: c.out.dir,
+            output: c.folder ? joinPath(c.folder, "DLC") : c.out.dir,
+            ...(c.folder && { make_folder: true }),
             dlc: packable(c).map((d) => d.content_id),
             dlc_beside: true,
             ...(getPrefs().dlcFriendlyNames && { dlc_names: packable(c).map((d) => d.file_name) }),

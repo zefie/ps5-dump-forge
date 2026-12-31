@@ -315,7 +315,8 @@ export function useOutput(
 
 export type Output = ReturnType<typeof useOutput>;
 
-export function OutputField(props: { out: Output; source: string | null; prefix: string }) {
+/** `folder`: the one the job makes in the output's for it. */
+export function OutputField(props: { out: Output; source: string | null; prefix: string; folder?: string | null }) {
   const m = useMessages();
   const t = m.target;
   const { out, source } = props;
@@ -374,8 +375,8 @@ export function OutputField(props: { out: Output; source: string | null; prefix:
       {source && out.dir && (
         <p className="out-dir path" id={`${id}-dir`}>
           {out.named.name !== out.name && !out.named.error
-            ? t.savedAs(out.named.name, shown(out.dir))
-            : t.inDir(shown(out.dir))}
+            ? t.savedAs(out.named.name, shown(props.folder ?? out.dir))
+            : t.inDir(shown(props.folder ?? out.dir))}
         </p>
       )}
     </div>
