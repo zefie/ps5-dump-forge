@@ -829,11 +829,48 @@ fn bcd_version(word: &str) -> String {
 /// and UTF-16 units with the rest of the name).
 const MAX_NAME_BYTES: usize = 100;
 
-/// `name` as part of a file name any destination accepts: letters, digits, spaces and
-/// `-_.,'()&+!` kept, spaces collapsed, NFC, at most [`MAX_NAME_BYTES`], trimmed.
+/// A title in plain ASCII, for file names: `FINAL FANTASY Ⅻ` is `FINAL FANTASY XII`, `é` is `e`,
+/// trademark signs go. Empty when most of its letters have no such form (a Japanese title), as
+/// what is left would mislead; the title id names the file then. The dumper's `title_ascii` is
+/// the same for the titles it meets.
+pub(crate) fn ascii_title(name: &str) -> String {
+    let (mut out, mut lost) = (String::new(), 0);
+    let name = name.chars().filter(|c| !"™®©℠".contains(*c));
+    for c in name.nfkd() {
+        match c {
+            _ if c.is_ascii() => out.push(c),
+            '‘' | '’' | '‚' | '′' => out.push('\''),
+            '“' | '”' | '„' | '″' => out.push('"'),
+            '‐'..='―' | '−' | '⁄' => out.push('-'),
+            '×' => out.push('x'),
+            'ß' => out.push_str("ss"),
+            'Æ' => out.push_str("AE"),
+            'æ' => out.push_str("ae"),
+            'Œ' => out.push_str("OE"),
+            'œ' => out.push_str("oe"),
+            'Ø' => out.push('O'),
+            'ø' => out.push('o'),
+            'Ł' => out.push('L'),
+            'ł' => out.push('l'),
+            _ if unicode_normalization::char::is_combining_mark(c) => {}
+            '\u{200b}'..='\u{200f}' | '\u{feff}' => {}
+            _ => {
+                lost += usize::from(c.is_alphabetic());
+                out.push(' ');
+            }
+        }
+    }
+    if lost > out.chars().filter(char::is_ascii_alphabetic).count() {
+        out.clear();
+    }
+    out
+}
+
+/// `name` as part of a file name any destination accepts: [`ascii_title`], of it letters, digits,
+/// spaces and `-_.,'()&+!`, spaces collapsed, at most [`MAX_NAME_BYTES`], trimmed.
 fn file_safe(name: &str) -> String {
-    let kept: String = name
-        .nfc()
+    let kept: String = ascii_title(name)
+        .chars()
         .filter(|c| c.is_alphanumeric() || " -_.,'()&+!".contains(*c))
         .collect();
     let words = kept.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1600,13 +1637,22 @@ mod tests {
             Format::Ffpfsc,
         );
         assert!(s.len() == 58 && s.ends_with("]-[PPSA01234]-[zstd]"), "{s}");
-        // Cut at a character boundary, never inside one, and no trailing space.
-        param(&"ゼルダ ".repeat(12));
+        // Plain ASCII, so a byte is a character; no trailing space.
+        param(&"Pokémon ".repeat(12));
         let pfsc = generated_output(&game, Format::Ffpfsc, &root, &[], None, None, d).unwrap();
         let s = stem(&pfsc, Format::Ffpfsc);
         assert!(s.len() <= 58, "{s}");
-        assert!(s.starts_with("[ゼルダ ゼルダ") && !s.contains(" ]"), "{s}");
+        assert!(
+            s.starts_with("[Pokemon Pokemon") && !s.contains(" ]"),
+            "{s}"
+        );
         assert!(s.ends_with("]-[PPSA01234]"), "{s}");
+        // One with no ASCII form leaves the title id.
+        param("ゼルダ");
+        assert_eq!(
+            generated_output(&game, Format::Pkg, &root, &[], None, None, d).unwrap(),
+            root.join("[PPSA01234].pkg")
+        );
         // A short name is left whole.
         param("Astro Bot");
         assert_eq!(
@@ -1801,6 +1847,28 @@ mod tests {
         let crc = pak_header_crc(&h).unwrap();
         h[116..120].copy_from_slice(&crc.to_le_bytes());
         h
+    }
+
+    #[test]
+    fn titles_in_ascii() {
+        for (title, ascii) in [
+            (
+                "FINAL FANTASY Ⅻ THE ZODIAC AGE",
+                "FINAL FANTASY XII THE ZODIAC AGE",
+            ),
+            ("ⅷ", "viii"),
+            ("Pokémon™ Ünï", "Pokemon Uni"),
+            ("ASTRO’s “Bot”", "ASTRO's \"Bot\""),
+            ("A – B…", "A - B..."),
+            ("ＡＢ１：", "AB1:"),
+            ("Eden² ½", "Eden2 1-2"),
+            ("Æon Straße Łódź", "AEon Strasse Lodz"),
+            ("Tales★Star", "Tales Star"),
+            ("ゼルダ Ⅱ", ""),
+            ("428", "428"),
+        ] {
+            assert_eq!(super::ascii_title(title), ascii, "{title}");
+        }
     }
 
     #[test]

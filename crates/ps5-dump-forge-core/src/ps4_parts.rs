@@ -288,8 +288,8 @@ pub(crate) fn encrypted(head: &[u8]) -> Option<bool> {
 
 /// `[Title]-[CUSA01234].pkg`, as Build names one; an update's has its `version` behind it.
 pub(crate) fn file_name(title: &str, title_id: &str, version: Option<&str>) -> String {
-    let title: String = (title.chars())
-        .filter(|c| !c.is_control() && !"<>:\"/\\|?*™®©".contains(*c))
+    let title: String = (crate::inspect::ascii_title(title).chars())
+        .filter(|c| !c.is_control() && !"<>:\"/\\|?*".contains(*c))
         .collect();
     let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
     let version = version.map_or_else(String::new, |v| format!("-[v{v}]"));
