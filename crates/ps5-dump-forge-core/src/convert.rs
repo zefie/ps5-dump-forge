@@ -765,7 +765,7 @@ fn mode_refusal(req: &ConvertRequest) -> Option<&'static str> {
     }
     if !crate::dlc::names_ok(req) {
         return Some(
-            "dlc_names: one different file name for each of dlc, of at most 63 bytes, with nothing a \
+            "dlc_names: one different file name for each of dlc, of at most 100 bytes, with nothing a \
              file name can't hold",
         );
     }

@@ -992,7 +992,7 @@ pub(crate) fn generated_output(
         } else {
             format!("-{n}")
         };
-        // Within ShadowMountPlus's limit: the version left out, then the title cut, then the rest.
+        // Within the format's limit: the version left out, then the title cut, then the rest.
         let max = preflight::stem_limit(format);
         let fit = |room: usize| {
             let fitted = match (stem.len() > room, named) {
@@ -1537,10 +1537,11 @@ mod tests {
             Format::Ffpfs,
             Format::Folder,
             Format::Lz4,
-            Format::Pkg,
         ] {
             assert_eq!(preflight::stem_limit(format), 63);
         }
+        // Installed, not mounted.
+        assert_eq!(preflight::stem_limit(Format::Pkg), 100);
         assert_eq!(preflight::stem_limit(Format::Ffpfsc), 58);
 
         let root = crate::test_dir("generated-smp-name");
@@ -1575,7 +1576,7 @@ mod tests {
             (Format::Ffpkg, 63),
             (Format::Ffpfs, 63),
             (Format::Ffpfsc, 58),
-            (Format::Pkg, 63),
+            (Format::Pkg, 100),
             (Format::Folder, 63),
         ] {
             let path = generated_output(&game, format, &root, &[], None, None, d).unwrap();

@@ -149,7 +149,7 @@ pub(crate) fn extension(format: Format) -> Option<&'static str> {
     }
 }
 
-/// The longest output stem for `format` in UTF-8 bytes (a `-N` included); 63 for non-images too.
+/// The longest output stem for `format` in UTF-8 bytes (a `-N` included); 63 for folders too.
 // SMP (drakmor/ShadowMountPlus src/sm_image.c, build_image_mount_point_for_fs) nmounts every
 // image at `<base>/<stem>_<8 hex: fnv1a32 of the full path>`, the stem cut at the name's last
 // dot, base `/mnt/shadowmnt` (`/mnt/shadowmnt/pfsc` for a `.ffpfsc` container). The PS5
@@ -157,10 +157,13 @@ pub(crate) fn extension(format: Format) -> Option<&'static str> {
 // ENAMETOOLONG, so at most 87 bytes: 87 - 15 ("/mnt/shadowmnt/") - 9 ("_xxxxxxxx") = 63, and
 // 87 - 20 ("/mnt/shadowmnt/pfsc/") - 9 = 58. A `.ffpfsc`'s inner image, `<TITLE_ID>.<ext>`,
 // is mounted under `/mnt/shadowmnt` too and is always short.
+// A `.pkg` is installed, not mounted. Its name can be in a path twice (`<name>/DLC/<name>.pkg`),
+// which Windows wants within 260 characters.
 pub(crate) fn stem_limit(format: Format) -> usize {
     const FSPATH_MAX: usize = 88 - 1; // MNAMELEN, without its NUL
     const HASH: usize = "_xxxxxxxx".len();
     match format {
+        Format::Pkg => 100,
         Format::Ffpfsc => FSPATH_MAX - "/mnt/shadowmnt/pfsc/".len() - HASH,
         _ => FSPATH_MAX - "/mnt/shadowmnt/".len() - HASH,
     }

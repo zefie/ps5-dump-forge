@@ -138,6 +138,9 @@ export function subscribeNaming(l: () => void): () => void {
 /** ShadowMountPlus's limit on an image name without its extension (58 for `.ffpfsc`). */
 export const STEM_MAX = 63;
 
+/** The limit on a `.pkg`'s, which is installed, not mounted. */
+export const PKG_STEM_MAX = 100;
+
 export const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 /** `s` within `max` UTF-8 bytes, cut at a character boundary, no `.` or space left at its end
@@ -157,7 +160,7 @@ export function patchName(base: string, taken: Set<string>): string {
   const id = at < 0 ? "" : base.slice(at);
   for (let n = 1; ; n++) {
     const end = n === 1 ? "-patch" : `-patch-${n}`;
-    const room = STEM_MAX - end.length;
+    const room = PKG_STEM_MAX - end.length;
     const stem = bytes(base) <= room ? base : cutBytes(cutBytes(base.slice(0, base.length - id.length), Math.max(0, room - bytes(id))) + id, room);
     const name = `${stem}${end}.pkg`;
     if (!taken.has(name.toLowerCase())) return name;

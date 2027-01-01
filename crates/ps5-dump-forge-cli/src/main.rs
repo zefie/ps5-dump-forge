@@ -65,7 +65,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
   --inner   with --to ffpfsc: the image inside (default ffpkg)
   -o        output path (default: named from the title id, next to the source); an
             output's name without its extension must stay within 63 bytes (58 for
-            .ffpfsc), or ShadowMountPlus can't mount it
+            .ffpfsc), or ShadowMountPlus can't mount it; a .pkg's within 100
   --threads compression threads for pkg and ffpfsc (default: all cores)
   --remove-backport
             leave out fakelib's backport libraries, keeping its emulators (AMPR, DLC,

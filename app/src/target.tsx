@@ -42,14 +42,14 @@ const TYPED_EXTENSIONS = [...IMAGE_EXTENSIONS, "fpkg"];
 
 const FOLDER_FORMATS: Format[] = ["folder", "lz4"];
 
-/** The longest output stem in UTF-8 bytes (core's `preflight::stem_limit`: SMP's mount name). */
+/** The longest output stem in UTF-8 bytes (core's `preflight::stem_limit`: SMP's mount name; a `.pkg` is never mounted). */
 const STEM_LIMIT: Record<Format, number> = {
   folder: 63,
   exfat: 63,
   ffpkg: 63,
   ffpfs: 63,
   ffpfsc: 58,
-  pkg: 63,
+  pkg: 100,
   lz4: 63,
 };
 
