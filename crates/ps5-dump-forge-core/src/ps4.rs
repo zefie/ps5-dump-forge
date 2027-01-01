@@ -19,9 +19,8 @@ pub(crate) const UPDATE_ALONE: &str = "a PS4 update holds only the files it chan
 pub(crate) const WHOLE_GAME_ONLY: &str = "the whole game with its update installed is converted from a folder, image or archive: not from a .pkg, with a base game, or by another job";
 pub(crate) const WHOLE_GAME_NOT_UPDATE: &str = "the whole game with its update installed is for a PS4 source whose param.sfo says it is an update (CATEGORY gp)";
 pub(crate) const UPDATE_FOR: &str = "a package of its own is made of a PS4 update, for the .pkg of its game on this device, into a .pkg: by no other job";
-pub(crate) const PKG_ONLY_GAME: &str =
-    "only a PS4 game, or an add-on's folder, becomes a PS4 package";
-pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on's folder goes into a PS4 .pkg or a folder, its .pkg into a folder only (it reads without its param.sfo)";
+pub(crate) const PKG_ONLY_GAME: &str = "only a PS4 game or an add-on becomes a PS4 package";
+pub(crate) const ADDON_FOLDER: &str = "a PS4 add-on goes into a PS4 .pkg or a folder";
 pub(crate) const BASE_GAME: &str = "the game for a PS4 update is its PS4 .pkg, folder or image";
 pub(crate) const NO_FILES: &str = "this PS4 add-on holds no files to convert: it unlocks content in the game (install it with Install)";
 pub(crate) const OPTIONS: &str = "a PS4 game takes no LZ4 or zstd pack, backport, AMPR runtime, metadata, DLC package or DLC strip option";
@@ -132,6 +131,15 @@ fn parse_sfo(bytes: &[u8]) -> Option<(Params, String)> {
         })
         .filter(|id| !id.is_empty() && !id.starts_with("PPSA"))?;
     Some((params, title_id))
+}
+
+/// What a PS4 game's `param.sfo` bytes say of it; `None`: not a PS4 game's.
+pub(crate) fn info_of_sfo(sfo: &[u8]) -> Option<GameInfo> {
+    let mut info = preflight::parse_param(&json_of_sfo(sfo)?);
+    // The made `param.json` has none.
+    info.content_id =
+        (info.content_id).or_else(|| ps4_pkg::sfo_text(&parse_sfo(sfo)?.0, "CONTENT_ID"));
+    Some(info)
 }
 
 /// The `param.json` bytes a PS4 game's `param.sfo` bytes make; `None`: not a PS4 game's.
@@ -256,6 +264,19 @@ impl SourceTree for WithJson<'_> {
     }
 }
 
+/// What the PS4 add-on package `path` says of itself; `None`: it isn't one.
+fn addon_info(path: &Path) -> Option<GameInfo> {
+    let peek = peek(path).filter(|i| i.kind == Ps4Kind::Addon)?;
+    let title_id = peek.title_id();
+    let json = made_json(&peek.params, &title_id, Default::default());
+    Some(GameInfo {
+        title_id: Some(title_id),
+        content_id: Some(peek.content_id),
+        additional_content: true,
+        param_json: json.and_then(|j| preflight::parse_param(&j).param_json),
+    })
+}
+
 /// The game's facts; the tree stays as it is (the generated `param.json` is only read, not listed).
 pub(crate) fn input(
     kind: Ps4Kind,
@@ -263,14 +284,8 @@ pub(crate) fn input(
     tree: &mut dyn SourceTree,
 ) -> (GameInfo, Vec<String>) {
     if kind == Ps4Kind::Addon
-        && let Some(peek) = peek(path)
+        && let Some(info) = addon_info(path)
     {
-        let info = GameInfo {
-            title_id: Some(peek.title_id()),
-            content_id: Some(peek.content_id.clone()),
-            additional_content: true,
-            ..GameInfo::default()
-        };
         return (info, Vec::new());
     }
     let (mut info, findings) = match generated(tree) {
@@ -372,9 +387,7 @@ pub(crate) fn refusal(req: &ConvertRequest, kind: Ps4Kind) -> Option<&'static st
     if kind == Ps4Kind::Patch && req.patch_base.is_none() && req.update_for.is_none() {
         Some(UPDATE_ALONE)
     } else if kind == Ps4Kind::Addon
-        && (pack
-            || !matches!(req.format, Format::Folder | Format::Pkg)
-            || req.format == Format::Pkg && is_ps4_pkg(&req.source))
+        && (pack || !matches!(req.format, Format::Folder | Format::Pkg))
     {
         Some(ADDON_FOLDER)
     } else if req.format == Format::Pkg
@@ -1182,7 +1195,7 @@ mod tests {
             &request(&addon, "exfat", &dir.join("a.exfat")),
             ADDON_FOLDER,
         );
-        // An add-on's folder is packaged; its package reads without a param.sfo, so not again.
+        // An add-on's folder is packaged, and its package again: the same one.
         let pkg = dir.join("a.pkg");
         let mut req = request(&addon, "pkg", &pkg);
         req.kraken_level = KrakenLevel::Balanced;
@@ -1195,7 +1208,29 @@ mod tests {
         let back = dir.join("a-back");
         run(&request(&pkg, "folder", &back)).unwrap();
         assert_eq!(tree(&back)["dlc/x.bin"], data(1, 10));
-        refused(&request(&pkg, "pkg", &dir.join("b.pkg")), ADDON_FOLDER);
+        let again = dir.join("b.pkg");
+        let mut req = request(&pkg, "pkg", &again);
+        req.kraken_level = KrakenLevel::Balanced;
+        run(&req).unwrap();
+        let made = ps4_pkg::peek_path(&again).unwrap().unwrap();
+        assert_eq!(
+            (made.kind, &made.content_id, &made.params),
+            (Ps4Kind::Addon, &peek.content_id, &peek.params)
+        );
+        let back = dir.join("b-back");
+        run(&request(&again, "folder", &back)).unwrap();
+        assert_eq!(tree(&back), tree(&dir.join("a-back")));
+        // Named as its folder is, by its title or its code name.
+        for (naming, name) in [
+            (None, "[Test Game]-[CUSA01234].pkg"),
+            (Some("{content_id}"), &*format!("{CONTENT_ID}.pkg")),
+        ] {
+            for source in [&addon, &pkg] {
+                let out = dir.join("named");
+                let got = crate::generated_output(source, Format::Pkg, &out, &[], None, naming);
+                assert_eq!(got.unwrap(), out.join(name), "{source:?}");
+            }
+        }
         let bare = dir.join("bare");
         game(&bare, "01.00", "ac", &[]);
         refused(

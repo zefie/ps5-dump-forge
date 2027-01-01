@@ -141,7 +141,7 @@ function packsFacts(c: DeriveCtx, s: PacksState): Partial<DeriveCtx> {
       packs: mode,
       unpackKind: mode === "unpack" ? ownPacks(c) : null,
       packKind: null,
-      formats: c.apart ? ["pkg"] : c.ins?.ps4_kind === "addon" ? (c.ins.kind === "pkg" ? ["folder"] : AC_TARGETS) : ac ? AC_TARGETS : TARGETS,
+      formats: c.apart ? ["pkg"] : ac ? AC_TARGETS : TARGETS,
       defaultFormat: "pkg",
       // A folder kept as it is is already a folder; unpacked into one or merged with an update it is a new one.
       formatDisabled: (f) => (f === "folder" && folderSource && mode === "keep" && !c.merging ? msg().convert.alreadyFolder : undefined),

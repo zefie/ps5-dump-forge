@@ -34,7 +34,7 @@ in 12 languages.
 
 A PS4 `.pkg`, or a PS4 game folder or image (one with `sce_sys/param.sfo`), is a source like a PS5 game.
 It converts into a folder, `exfat`, `ffpkg`, `ffpfs` or `ffpfsc`, and **FPKG** builds a PS4 package (`.pkg`)
-from it. A PS4 add-on dumped as a folder becomes a PS4 package too, on its own or with its game; an add-on `.pkg` stays its own package: install it with **Install**. Packs, backport, the AMPR runtime and
+from it. A PS4 add-on dumped as a folder becomes a PS4 package too, on its own or with its game; an add-on `.pkg` stays its own package: install it with **Install**, or build it again. Packs, backport, the AMPR runtime and
 Sony metadata are PS5 only and aren't offered for a PS4 game.
 
 A PS4 update can't be converted alone, since it holds only the files it changed. Merge it into its game (a `.pkg`, folder or image) on

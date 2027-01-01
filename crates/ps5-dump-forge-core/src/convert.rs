@@ -1145,6 +1145,13 @@ pub(crate) fn build(
     {
         return Err(preflight_failed(vec![why.to_string()]));
     }
+    // A PS4 add-on's `.pkg` reads as what the game finds in it; its package needs the rest too.
+    if ps4 == Some(Ps4Kind::Addon)
+        && req.format == Format::Pkg
+        && crate::ps4::is_ps4_pkg(&req.source)
+    {
+        source = Box::new(crate::ps4::open_pkg(&req.source)?.with_entries());
+    }
     let (source, found) = match dlc {
         Some(id) => {
             let (tree, line, found) = crate::dlc::package(source, id)?;

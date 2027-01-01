@@ -1386,9 +1386,9 @@ pub(crate) fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result
                 )
                 .ok()
                 .flatten()
-                && let Some(json) = crate::ps4::json_of_sfo(&sfo)
+                && let Some(made) = crate::ps4::info_of_sfo(&sfo)
             {
-                info = preflight::parse_param(&json);
+                info = made;
             }
             info
         }
@@ -1406,9 +1406,9 @@ pub(crate) fn game_info(source: &Path, password: Option<&str>) -> anyhow::Result
                 )
                 .ok()
                 .flatten()
-                && let Some(json) = crate::ps4::json_of_sfo(&sfo)
+                && let Some(made) = crate::ps4::info_of_sfo(&sfo)
             {
-                info = preflight::parse_param(&json);
+                info = made;
             }
             info
         }

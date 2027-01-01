@@ -33,7 +33,8 @@
 //!   `pkg_ps4_ac_nodata`), a licence with no image at all; CATEGORY `ac`.
 //!
 //! An add-on reads as its image alone, what a game finds at the add-on's mount point; its
-//! container entries (`param.sfo`, the icon, the licence) stay in [`Ps4Info`].
+//! container entries (`param.sfo`, the icon, the licence) stay out, until
+//! [`Ps4Package::with_entries`] asks for them.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -622,6 +623,8 @@ pub struct Ps4Package {
     info: Ps4Info,
     inner: PfsSource,
     extras: Vec<(String, Vec<u8>)>,
+    /// An add-on's container files, not listed.
+    apart: Vec<(String, Vec<u8>)>,
     files: Vec<SourceFile>,
     /// The inner image's empty folders, less those the container's files went into.
     empty_dirs: Vec<String>,
@@ -763,10 +766,10 @@ impl Ps4Package {
         // add-on is its image alone: see the module docs.
         let mut files = inner.files().to_vec();
         let mut extras = Vec::new();
-        let entries = if info.kind == Ps4Kind::Addon {
-            Vec::new()
-        } else {
-            sce_sys_entries(&c, passcode)
+        let entries = sce_sys_entries(&c, passcode);
+        let (entries, apart) = match info.kind {
+            Ps4Kind::Addon => (Vec::new(), entries),
+            _ => (entries, Vec::new()),
         };
         for (path, bytes) in entries {
             if files.iter().any(|f| f.path.eq_ignore_ascii_case(&path)) {
@@ -784,9 +787,32 @@ impl Ps4Package {
             info,
             inner,
             extras,
+            apart,
             files,
             empty_dirs,
         })
+    }
+
+    /// An add-on with its container's files under `sce_sys` too, as a game has them: what a
+    /// package of it is made from. Any other package is as it was.
+    pub fn with_entries(mut self) -> Self {
+        for (path, bytes) in std::mem::take(&mut self.apart) {
+            if self
+                .files
+                .iter()
+                .any(|f| f.path.eq_ignore_ascii_case(&path))
+            {
+                continue;
+            }
+            self.files.push(SourceFile {
+                path: path.clone(),
+                size: bytes.len() as u64,
+            });
+            self.extras.push((path, bytes));
+        }
+        self.files.sort_by(|a, b| a.path.cmp(&b.path));
+        self.empty_dirs = still_empty(&self.empty_dirs, &self.files);
+        self
     }
 
     /// Its kind and `param.sfo`.
