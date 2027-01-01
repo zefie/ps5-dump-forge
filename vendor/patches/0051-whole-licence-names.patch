@@ -1,0 +1,44 @@
+diff --git a/ps5upload-fpkg/src/ps4_pkg_write.rs b/ps5upload-fpkg/src/ps4_pkg_write.rs
+index 7795008bd827ec407f46c670687452f8d8dc8877..df6eac1bb5065292265f2cfa3195f14cc05384ef 100644
+--- a/ps5upload-fpkg/src/ps4_pkg_write.rs
++++ b/ps5upload-fpkg/src/ps4_pkg_write.rs
+@@ -2605,7 +2605,12 @@ pub fn write_licence(content_id: &str, title: &str, date: &str, out: &mut File)
+     if !digits(date, 8) {
+         return format_err("the date is not yyyymmdd");
+     }
+-    let title: String = title.chars().take(40).collect();
++    // As much as the 128 bytes of TITLE take, with their end mark.
++    let mut fits = title.len().min(127);
++    while !title.is_char_boundary(fits) {
++        fits -= 1;
++    }
++    let title = &title[..fits];
+     let info = format!("c_date={date}");
+     let sfo = param_sfo(&[
+         ("ATTRIBUTE", SfoField::Number(0)),
+@@ -2614,7 +2619,7 @@ pub fn write_licence(content_id: &str, title: &str, date: &str, out: &mut File)
+         ("FORMAT", SfoField::Text("obs", 4)),
+         ("PUBTOOLINFO", SfoField::Text(&info, 0x200)),
+         ("PUBTOOLVER", SfoField::Number(0x0289_0000)),
+-        ("TITLE", SfoField::Text(&title, 128)),
++        ("TITLE", SfoField::Text(title, 128)),
+         ("TITLE_ID", SfoField::Text(&content_id[7..16], 12)),
+         ("VERSION", SfoField::Text("01.00", 8)),
+     ])?;
+@@ -4586,6 +4591,16 @@ mod tests {
+         ] {
+             assert!(write_licence(bad, "x", "20230403", &mut out).is_err());
+         }
++        // Whole names up to 127 bytes, and only whole characters of a longer one.
++        let car = "Persona 5 Phantom Thieves Logo Morgana Car Sticker";
++        let long = "\u{3042}".repeat(50);
++        for (title, kept) in [(car, car), (&long, &long[..126])] {
++            let mut out = std::fs::File::create(&path).unwrap();
++            write_licence(id, title, "20230403", &mut out).unwrap();
++            let bytes = std::fs::read(&path).unwrap();
++            let kept = [kept.as_bytes(), b"\0"].concat();
++            assert!(bytes.windows(kept.len()).any(|w| w == kept), "{title}");
++        }
+         let _ = std::fs::remove_dir_all(&d);
+     }
+ 
