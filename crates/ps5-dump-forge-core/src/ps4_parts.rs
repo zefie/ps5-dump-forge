@@ -466,29 +466,81 @@ pub fn update(
     made
 }
 
+/// A tree of files made here.
+struct Made(Vec<SourceFile>, Vec<Vec<u8>>);
+
+impl SourceTree for Made {
+    fn files(&self) -> &[SourceFile] {
+        &self.0
+    }
+    fn read(&mut self, path: &str) -> ps5upload_fpkg::Result<Vec<u8>> {
+        match self.0.iter().position(|f| f.path == path) {
+            Some(i) => Ok(self.1[i].clone()),
+            None => Err(ps5upload_fpkg::Error::Format(format!(
+                "{path} is not in it"
+            ))),
+        }
+    }
+    fn describe(&self) -> String {
+        "a DLC without files".into()
+    }
+}
+
 /// Writes `<content id>.pkg` into `dir`: a DLC of a PS4 game that holds no files and only unlocks
 /// what the game has, with its entitlement key if it has one. Never replaces a file.
+///
+/// It is the package of a DLC with files, of one that says what it is. Sony's type for these (AL,
+/// `write::write_licence`) installs on a PS5 as well, but the console then tells the game that it
+/// is still being downloaded (status 2), where its account does not own the DLC; this one is
+/// installed (4). Seen on 14.10 with made-up DLC of Sonic Mania.
 pub fn licence(
     content_id: &str,
     title: &str,
     key: Option<[u8; 16]>,
     dir: &Path,
 ) -> anyhow::Result<Finished> {
-    let path = dir.join(format!("{content_id}.pkg"));
-    let mut out = File::options()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .with_context(|| path.display().to_string())?;
-    let key = key.unwrap_or_default();
-    match write::write_licence(content_id, title, key, &write::today(), &mut out) {
-        Ok(size) => Ok(Finished { path, size }),
-        Err(e) => {
-            drop(out);
-            let _ = std::fs::remove_file(&path);
-            Err(e.into())
-        }
+    if crate::dlc::content_id_of(content_id).as_deref() != Some(content_id) {
+        bail!("{content_id} is not a content id");
     }
+    let path = dir.join(format!("{content_id}.pkg"));
+    if path.exists() {
+        bail!("{} is there already", path.display());
+    }
+    // As much as the 128 bytes of TITLE take, with their end mark.
+    let mut fits = title.len().min(127);
+    while !title.is_char_boundary(fits) {
+        fits -= 1;
+    }
+    let info = format!("c_date={}", write::today());
+    let sfo = write::param_sfo(&[
+        ("ATTRIBUTE", write::SfoField::Number(0)),
+        ("CATEGORY", write::SfoField::Text("ac", 4)),
+        ("CONTENT_ID", write::SfoField::Text(content_id, 48)),
+        ("FORMAT", write::SfoField::Text("obs", 4)),
+        ("PUBTOOLINFO", write::SfoField::Text(&info, 0x200)),
+        ("PUBTOOLVER", write::SfoField::Number(0x0289_0000)),
+        ("TITLE", write::SfoField::Text(&title[..fits], 128)),
+        ("TITLE_ID", write::SfoField::Text(&content_id[7..16], 12)),
+        ("VERSION", write::SfoField::Text("01.00", 8)),
+    ])?;
+    let note = b"This DLC holds no files, it unlocks what the game has.\n".to_vec();
+    let held = vec![sfo, note];
+    let files = (["sce_sys/param.sfo", "unlock.txt"].iter().zip(&held))
+        .map(|(path, bytes)| SourceFile {
+            path: path.to_string(),
+            size: bytes.len() as u64,
+        })
+        .collect();
+    let part = dir.join(format!("{content_id}.pkg.part"));
+    let (cancel, quiet) = (
+        AtomicBool::new(false),
+        &mut |_: &'static str, _: u64, _: u64| {},
+    );
+    let made = pack_addon(&mut Made(files, held), &part, dir, key, quiet, &cancel);
+    if made.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    made
 }
 
 /// Packs a mounted DLC of a PS4 game, `mount`, into `dir`, named by its content id. `loose` holds
@@ -517,6 +569,17 @@ pub fn addon(
             bail!("{} is encrypted", f.path);
         }
     }
+    pack_addon(&mut tree, part, dir, key, progress, cancel)
+}
+
+fn pack_addon(
+    tree: &mut dyn SourceTree,
+    part: &Path,
+    dir: &Path,
+    key: Option<[u8; 16]>,
+    progress: &mut dyn FnMut(&'static str, u64, u64),
+    cancel: &AtomicBool,
+) -> anyhow::Result<Finished> {
     let mut out = File::options()
         .read(true)
         .write(true)
@@ -530,7 +593,7 @@ pub fn addon(
         ..Default::default()
     };
     let written = write::write(
-        &mut tree,
+        tree,
         &mut out,
         &options,
         &mut |_, done, of| progress("Packing DLC", done, of),
@@ -634,14 +697,23 @@ mod tests {
         assert_eq!(key_of(&make(None).unwrap().path), [0; 16]);
         let made = make(Some([7; 16])).unwrap();
         assert_eq!(key_of(&made.path), [7; 16]);
-        // One without files can't be opened: its key shows in the bytes (license.rs tests where).
-        let only = |key| {
-            let made = licence("UP0000-CUSA01234_00-TESTDLC000000002", "Hat", key, &dir).unwrap();
-            let bytes = std::fs::read(&made.path).unwrap();
-            std::fs::remove_file(&made.path).unwrap();
-            bytes
-        };
-        assert!(only(Some([9; 16])) != only(None) && only(None) == only(Some([0; 16])));
+        // One without files is packed the same way.
+        let id = "UP0000-CUSA01234_00-TESTDLC000000002";
+        let only = licence(id, "Hat", Some([9; 16]), &dir).unwrap();
+        assert_eq!(key_of(&only.path), [9; 16]);
+        let mut pkg = crate::ps4::open_pkg(&only.path).unwrap();
+        assert_eq!(pkg.info().kind, ps5upload_fpkg::ps4_pkg::Ps4Kind::Addon);
+        assert!(pkg.read("unlock.txt").unwrap().starts_with(b"This DLC"));
+        assert!(
+            licence(id, "Hat", None, &dir).is_err() && licence("../x", "Hat", None, &dir).is_err()
+        );
+        let long = licence(
+            "UP0000-CUSA01234_00-TESTDLC000000003",
+            &"é".repeat(90),
+            None,
+            &dir,
+        );
+        assert_eq!(key_of(&long.unwrap().path), [0; 16]);
         assert_eq!(made.path, dir.join(format!("{cid}.pkg")));
         let mut pkg = crate::ps4::open_pkg(&made.path).unwrap();
         assert_eq!(pkg.info().kind, ps5upload_fpkg::ps4_pkg::Ps4Kind::Addon);
