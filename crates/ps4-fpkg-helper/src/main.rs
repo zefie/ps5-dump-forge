@@ -94,7 +94,7 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
         for l in &owned {
             let key = keys.of(&l.content_id);
             if l.keyed && key.is_none() {
-                // Nothing reads a PS4 game's keys yet, and many such games never ask for one.
+                // Most PS4 games never ask for a key.
                 let ps5 = title_id.starts_with("PPSA");
                 say(format_args!(
                     "L WARNING: DLC {} ({}) has an entitlement key, which is not known: {}",

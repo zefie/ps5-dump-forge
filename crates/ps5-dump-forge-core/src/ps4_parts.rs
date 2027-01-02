@@ -621,24 +621,33 @@ mod tests {
         .unwrap();
         put(&loose, "sce_sys/param.sfo", &params);
         let cancel = AtomicBool::new(false);
-        let make = || {
-            addon(
-                &mount,
-                &loose,
-                &part,
-                &dir,
-                None,
-                &mut |_, _, _| {},
-                &cancel,
-            )
+        let make = |key: Option<[u8; 16]>| {
+            addon(&mount, &loose, &part, &dir, key, &mut |_, _, _| {}, &cancel)
         };
-        let made = make().unwrap();
+        let key_of = |path: &Path| -> [u8; 16] {
+            let mut pkg = crate::ps4::open_pkg(path).unwrap().with_entries();
+            pkg.read("sce_sys/license.info").unwrap()[48..64]
+                .try_into()
+                .unwrap()
+        };
+        // The entitlement key goes into its licence, and without one zeros do.
+        assert_eq!(key_of(&make(None).unwrap().path), [0; 16]);
+        let made = make(Some([7; 16])).unwrap();
+        assert_eq!(key_of(&made.path), [7; 16]);
+        // One without files can't be opened: its key shows in the bytes (license.rs tests where).
+        let only = |key| {
+            let made = licence("UP0000-CUSA01234_00-TESTDLC000000002", "Hat", key, &dir).unwrap();
+            let bytes = std::fs::read(&made.path).unwrap();
+            std::fs::remove_file(&made.path).unwrap();
+            bytes
+        };
+        assert!(only(Some([9; 16])) != only(None) && only(None) == only(Some([0; 16])));
         assert_eq!(made.path, dir.join(format!("{cid}.pkg")));
         let mut pkg = crate::ps4::open_pkg(&made.path).unwrap();
         assert_eq!(pkg.info().kind, ps5upload_fpkg::ps4_pkg::Ps4Kind::Addon);
         assert_eq!(pkg.read("data/map.bin").unwrap(), big);
         put(&mount, "data/code.dat", &locked(5000));
-        let why = format!("{:#}", make().err().unwrap());
+        let why = format!("{:#}", make(None).err().unwrap());
         assert!(why.contains("data/code.dat is encrypted"), "{why}");
         let _ = std::fs::remove_dir_all(&dir);
     }
