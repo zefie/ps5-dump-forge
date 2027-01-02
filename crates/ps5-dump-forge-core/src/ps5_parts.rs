@@ -17,6 +17,7 @@ use ps5upload_fpkg::BLOCK;
 use ps5upload_fpkg::build::{self, BuildControl, BuildReport, BuildRequest, Prepared, Stage};
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 use serde::{Deserialize, Serialize};
+use sha3::{Digest, Sha3_256};
 
 use crate::ps4_parts::{Finished, Laid, Listing, SELF, SELF_PS5, encrypted, file_name, listing};
 
@@ -390,8 +391,11 @@ pub fn finish(
             .find(|e| e.path == *path)
             .with_context(|| format!("{path} is not packed"))?
             .size;
-        let bytes = prepared.read_range(tree.as_mut(), path, 0, size as usize)?;
-        late.push((path, ps5upload_fpkg::crypto::sha3(&bytes)));
+        let digest = sha3_of(size, |at, len| {
+            prepared.read_range(tree.as_mut(), path, at, len)
+        })
+        .with_context(|| path.clone())?;
+        late.push((path, size, digest));
     }
 
     let mut out = File::options()
@@ -421,13 +425,31 @@ pub fn finish(
     })
 }
 
+/// The SHA3 of a file of any size: an executable can be larger than a whole read may be.
+fn sha3_of(
+    size: u64,
+    mut read: impl FnMut(u64, usize) -> ps5upload_fpkg::Result<Vec<u8>>,
+) -> anyhow::Result<[u8; 32]> {
+    const CHUNK: u64 = 8 << 20;
+    let (mut sum, mut at) = (Sha3_256::new(), 0);
+    while at < size {
+        let bytes = read(at, CHUNK.min(size - at) as usize)?;
+        if bytes.is_empty() {
+            bail!("it ends at {at} of {size} bytes");
+        }
+        sum.update(&bytes);
+        at += bytes.len() as u64;
+    }
+    Ok(sum.finalize().into())
+}
+
 /// The package holds the files it was prepared for, and the executables read back as they went in
 /// (its blocks were all checked already).
 fn compare(
     prepared: &Prepared,
     made: &BuildReport,
     part: &Path,
-    late: &[(&String, [u8; 32])],
+    late: &[(&String, u64, [u8; 32])],
 ) -> anyhow::Result<()> {
     let mut back = FpkgSource::open(part, None)?;
     back.drop_playgo_tables();
@@ -451,8 +473,9 @@ fn compare(
     let written: HashMap<&str, &[u8; 32]> = (made.file_digests.iter())
         .map(|(p, d)| (p.as_str(), d))
         .collect();
-    for (path, digest) in late {
-        let read = ps5upload_fpkg::crypto::sha3(&back.read(path)?);
+    for (path, size, digest) in late {
+        let read = sha3_of(*size, |at, len| back.read_range(path, at, len))
+            .with_context(|| path.to_string())?;
         if read != *digest || written.get(path.as_str()) != Some(&digest) {
             let repaired = (prepared.manifest().iter())
                 .any(|e| e.path == **path && e.origin != build::Origin::Source);
@@ -748,6 +771,48 @@ mod tests {
         let made = finish(&loose, &part, &state, &dir, log, quiet, &cancel).unwrap();
         let mut pkg = FpkgSource::open(&made.path, None).unwrap();
         assert!(pkg.read("data/n07.bin").unwrap() == data(9, 200_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Minecraft's has 325 MB.
+    #[test]
+    fn an_executable_over_a_whole_read_is_packed() {
+        let dir = crate::test_dir("ps5-parts-large");
+        let (mount, loose) = (dir.join("mount"), dir.join("loose"));
+        let (part, state) = (dir.join("package.part"), dir.join("package.state"));
+        put(&mount, "data/a.bin", &data(1, 200_000));
+        for root in [&mount, &loose] {
+            put(root, "eboot.bin", &locked(5000));
+        }
+        put(&loose, "sce_sys/param.json", PARAM);
+        put(&loose, "sce_sys/icon0.png", b"\x89PNG not really");
+        let cancel = AtomicBool::new(false);
+        let (log, quiet) = (
+            &mut |_: String| {},
+            &mut |_: &'static str, _: u64, _: u64| {},
+        );
+        begin(
+            &mount, &loose, None, None, &part, &state, log, quiet, &cancel,
+        )
+        .unwrap();
+
+        let mut elf = crate::fself::tests::elf(0xFE10);
+        let whole = ps5_dump_forge_fpkg::MAX_WHOLE_READ;
+        while elf.len() as u64 <= whole {
+            let mut block = [0u8; 4096];
+            block[..8].copy_from_slice(&(elf.len() as u64).to_le_bytes());
+            elf.extend_from_slice(&block);
+        }
+        // The first segment, a PT_LOAD at 0x1000, reaches to the end.
+        let size = elf.len() as u64 - 0x1000;
+        elf[0x60..0x68].copy_from_slice(&size.to_le_bytes());
+        elf[0x68..0x70].copy_from_slice(&size.to_le_bytes());
+        put(&loose, "eboot.bin", &elf);
+
+        let made = finish(&loose, &part, &state, &dir, log, quiet, &cancel).unwrap();
+        let pkg = FpkgSource::open(&made.path, None).unwrap();
+        let eboot = pkg.files().iter().find(|f| f.path == "eboot.bin").unwrap();
+        assert!(eboot.size > whole);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
