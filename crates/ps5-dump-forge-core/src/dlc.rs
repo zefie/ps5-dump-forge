@@ -541,6 +541,36 @@ fn name_files(game: &Path, found: &mut [DlcFolder]) {
     }
 }
 
+/// Gives the DLC package `made`, `<content id>.pkg`, its title as a name when `friendly`:
+/// `[Title]-[PPSA01234].pkg`, with the label behind it where another DLC in the folder has that
+/// name. A package of the same DLC under one of these names is replaced. Returns where it is.
+pub fn settle_name(made: &Path, friendly: bool) -> anyhow::Result<PathBuf> {
+    use crate::inspect::{package_id, package_stem};
+    let id = package_id(made).with_context(|| format!("{} has no id", made.display()))?;
+    let (Some(label), Some(dir)) = (id.get(20..), made.parent()) else {
+        bail!("{id} is not a content id");
+    };
+    let max = crate::preflight::stem_limit(crate::Format::Pkg);
+    let named = |stem: String| dir.join(format!("{stem}.pkg"));
+    let names = [
+        package_stem(made, max).map(named),
+        package_stem(made, max - 1 - label.len()).map(|s| named(format!("{s}-{label}"))),
+    ];
+    let others = |p: &Path| p.exists() && package_id(p).as_deref() != Some(&id);
+    let to = (names.iter().flatten())
+        .find(|p| friendly && !others(p))
+        .map_or(made, PathBuf::as_path);
+    if to != made {
+        std::fs::rename(made, to).with_context(|| to.display().to_string())?;
+    }
+    for old in names.iter().flatten().filter(|p| *p != to) {
+        if old.exists() && !others(old) {
+            std::fs::remove_file(old).with_context(|| old.display().to_string())?;
+        }
+    }
+    Ok(to.to_path_buf())
+}
+
 /// Whether [`ConvertRequest::dlc_names`] can name the packages.
 pub(crate) fn names_ok(req: &ConvertRequest) -> bool {
     let max = crate::preflight::stem_limit(crate::Format::Pkg);
@@ -1156,5 +1186,48 @@ mod tests {
         // Refused: a folder naming another content id, a section that isn't an add-on.
         assert!(package(game(), "UP1001-PPSA01494_00-WRONGPARAM000000").is_err());
         assert!(package(game(), "UP1001-PPSA01494_00-CONSUMABLE000000").is_err());
+    }
+
+    #[test]
+    fn a_dlc_package_takes_its_title_as_a_name() {
+        let dir = crate::test_dir("settle-name");
+        std::fs::create_dir_all(&dir).unwrap();
+        let listed = || {
+            let mut all: Vec<String> = (std::fs::read_dir(&dir).unwrap())
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            all.sort();
+            all
+        };
+        let id = |n: u8| format!("UP0000-PPSA01234_00-BONUS0000000000{n}");
+        let make = |n: u8, title: &str| {
+            crate::ps5_parts::licence(&id(n), title, None, &dir)
+                .unwrap()
+                .path
+        };
+        let first = settle_name(&make(1, "Armor: Bangle Mk. II"), true).unwrap();
+        assert_eq!(listed(), ["[Armor Bangle Mk. II]-[PPSA01234].pkg"]);
+        assert!(first.ends_with(&listed()[0]));
+        // Another DLC of that title has its label behind it; the same one again replaces itself.
+        for _ in 0..2 {
+            settle_name(&make(2, "Armor: Bangle Mk. II"), true).unwrap();
+            settle_name(&make(1, "Armor: Bangle Mk. II"), true).unwrap();
+        }
+        let labelled = "[Armor Bangle Mk. II]-[PPSA01234]-BONUS00000000002.pkg";
+        assert_eq!(
+            listed(),
+            [labelled, "[Armor Bangle Mk. II]-[PPSA01234].pkg"]
+        );
+        // Back to content ids.
+        for n in [1, 2] {
+            settle_name(&make(n, "Armor: Bangle Mk. II"), false).unwrap();
+        }
+        assert_eq!(listed(), [1, 2].map(|n| format!("{}.pkg", id(n))));
+        // A PS4 one.
+        let ps4 = "UP0177-CUSA07023_00-SONICMANIA000001";
+        let made = crate::ps4_parts::licence(ps4, "Encore DLC", None, &dir).unwrap();
+        let named = settle_name(&made.path, true).unwrap();
+        assert!(named.ends_with("[Encore DLC]-[CUSA07023].pkg"), "{named:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

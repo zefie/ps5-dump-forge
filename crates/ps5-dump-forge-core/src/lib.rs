@@ -19,6 +19,7 @@ mod edit;
 mod edit_folder;
 mod edit_job;
 mod estimate;
+pub use dlc::settle_name;
 pub use estimate::{EstimateKind, PackEstimate, pack_estimate};
 #[cfg_attr(not(target_os = "freebsd"), allow(dead_code))]
 mod durable;

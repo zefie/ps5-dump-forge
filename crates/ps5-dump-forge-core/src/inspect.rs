@@ -1275,6 +1275,16 @@ pub(crate) fn friendly_stem(source: &Path, max: usize) -> Option<String> {
     (parts.identified() && parts.kept_in(&stem)).then_some(stem)
 }
 
+/// [`friendly_stem`] of a package, by the title its own container tells; `None` without one.
+pub(crate) fn package_stem(path: &Path, max: usize) -> Option<String> {
+    let peek = crate::package::peek(path).ok()?;
+    let mut info = preflight::parse_param(peek.param_json.as_deref()?);
+    info.title_id = preflight::title_from_content_id(&peek.content_id);
+    let parts = NameParts::of(&info, None, parse_naming(crate::DEFAULT_NAMING).ok()?);
+    let stem = parts.stem(max);
+    (!parts.title.is_empty() && parts.identified() && parts.kept_in(&stem)).then_some(stem)
+}
+
 /// Whether `stem` can name a file as it is.
 pub(crate) fn is_file_stem(stem: &str) -> bool {
     !stem.is_empty()

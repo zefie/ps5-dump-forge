@@ -19,7 +19,8 @@
 //! when that is not known.
 //!
 //! Two more lines may come before these: `keys` and a file of `<label> <32 hex digits>` lines, for
-//! `owned`, or `key` and 32 hex digits, for `addon` and `addon-ps5`.
+//! `owned`, or `key` and 32 hex digits, for `addon` and `addon-ps5`. Before those, a line `titles`
+//! has these three name a package by the DLC's title and not by its content id.
 //!
 //! Each line of output starts with `P` (done, total, what is done), `L` (for the log), `OK` (the
 //! package's size and path) or `ERR` (why not). It stops when the cancel file appears.
@@ -34,6 +35,7 @@ use anyhow::{Context, bail};
 use ps5_dump_forge_core::entitlements::{self, Keys};
 use ps5_dump_forge_core::ps4_parts::{Half, addon, begin, begin_update, finish, licence};
 use ps5_dump_forge_core::ps5_parts;
+use ps5_dump_forge_core::settle_name;
 
 /// ps5-app-dumper's `GPUDEC_WORK`.
 const WORK: &str = "/data/ps5-app-dumper-work";
@@ -47,6 +49,8 @@ fn say(line: std::fmt::Arguments) {
 
 fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
     let (mut keys, mut key) = (Keys::default(), None);
+    let titles = args.first().is_some_and(|a| a == "titles");
+    let args = &args[usize::from(titles)..];
     let args = match args {
         [what, file, rest @ ..] if what == "keys" => {
             keys = Keys::read(Path::new(file))?;
@@ -78,7 +82,8 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
             "addon" => addon(mount, loose, part, dir, key, &mut progress, cancel)?,
             _ => ps5_parts::addon(mount, loose, part, dir, key, &mut progress, cancel)?,
         };
-        return Ok(format!("{} {}", made.size, made.path.display()));
+        let path = settle_name(&made.path, titles)?;
+        return Ok(format!("{} {}", made.size, path.display()));
     }
     if let [cmd, dir, db, title_id, installed @ ..] = args
         && cmd == "owned"
@@ -107,10 +112,11 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
             if old.exists() {
                 std::fs::remove_file(old)?;
             }
-            match title_id.starts_with("PPSA") {
+            let one = match title_id.starts_with("PPSA") {
                 true => ps5_parts::licence(&l.content_id, &l.name, key, Path::new(dir))?,
                 false => licence(&l.content_id, &l.name, key, Path::new(dir))?,
             };
+            settle_name(&one.path, titles)?;
             made += 1;
             say(format_args!(
                 "L DLC without files: {} ({})",
