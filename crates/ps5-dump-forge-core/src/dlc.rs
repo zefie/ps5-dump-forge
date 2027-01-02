@@ -309,6 +309,13 @@ pub(crate) fn generated_param(content_id: &str, title: &str) -> anyhow::Result<V
     .context("param.json")
 }
 
+/// Whether the game's `dlc_emu.ini` lists `content_id` as a licence (`[PSAL]`).
+pub(crate) fn is_licence(tree: &mut dyn SourceTree, content_id: &str) -> bool {
+    let id = content_id_of(content_id);
+    let files = tree.files().to_vec();
+    (emulator_list(tree, &files).iter()).any(|e| Some(&e.id) == id.as_ref() && e.section == "PSAL")
+}
+
 /// A DLC's licence key and where it came from.
 type Keyed = Option<(String, String)>;
 
@@ -1201,7 +1208,7 @@ mod tests {
         };
         let id = |n: u8| format!("UP0000-PPSA01234_00-BONUS0000000000{n}");
         let make = |n: u8, title: &str| {
-            crate::ps5_parts::licence(&id(n), title, None, &dir)
+            crate::ps5_parts::licence(&id(n), title, None, n == 1, &dir)
                 .unwrap()
                 .path
         };

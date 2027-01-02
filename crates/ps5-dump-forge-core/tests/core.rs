@@ -85,6 +85,7 @@ fn request(source: &Path, format: Format, output: &Path) -> ConvertRequest {
         playgo_languages: None,
         keep_data: false,
         entitlement_key: None,
+        unlock_only: false,
         dlc_beside: false,
         dlc_names: Vec::new(),
         verify_sums: false,
@@ -385,6 +386,31 @@ fn an_additional_content_pkg_shows_its_entitlement_key() {
     // Its class flags hold the bit that marks a game's own PlayGo layout: its tables stay unlisted.
     let tree = ps5_dump_forge_fpkg::FpkgSource::open(&plain, None).unwrap();
     assert!(!tree.files().iter().any(|f| f.path.contains("playgo")));
+}
+
+/// Sony's two types of DLC differ in the licence: a rebuilt package keeps its own.
+#[test]
+fn an_unlock_only_dlc_stays_one_when_it_is_rebuilt() {
+    let root = dir("unlock_only");
+    let id = "UP0000-PPSA01234_00-COSTUME000000000";
+    let licence = |p: &Path| {
+        let file = std::fs::File::open(p).unwrap();
+        let len = file.metadata().unwrap().len();
+        ps5_dump_forge_fpkg::dlc_licence(Box::new(file), len).unwrap()
+    };
+    for unlock_only in [true, false] {
+        for key in [Some([7; 16]), None] {
+            let at = root.join(format!("{unlock_only}{}", key.is_some()));
+            std::fs::create_dir_all(&at).unwrap();
+            let made = ps5_dump_forge_core::ps5_parts::licence(id, "Hat", key, unlock_only, &at);
+            let first = made.unwrap().path;
+            let again = at.join("again.pkg");
+            run(request(&first, Format::Pkg, &again)).1.unwrap();
+            for p in [&first, &again] {
+                assert_eq!(licence(p), (key.unwrap_or_default(), unlock_only));
+            }
+        }
+    }
 }
 
 #[test]

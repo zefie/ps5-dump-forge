@@ -19,6 +19,9 @@ pub const LICENSE_INFO_LEN: usize = 512;
 /// The license content type of an application (game or app).
 const APPLICATION: u16 = 32;
 const ADDITIONAL_CONTENT: u16 = 33;
+/// Additional content without files, which only unlocks something (Sony's `PSAL`). A game sees the
+/// type, and one that looks for this does not take a DLC that says 33.
+const UNLOCK_ONLY: u16 = 34;
 
 /// SHA-256 DigestInfo prefix for a PKCS#1 v1.5 signature.
 const SHA256_DIGEST_INFO: [u8; 19] = [
@@ -71,6 +74,12 @@ pub fn license_dat_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] 
     dat(content_id, PS5_DRM, ADDITIONAL_CONTENT, Some(key))
 }
 
+/// The same of a DLC that only unlocks something, as Publishing Tools 2.79 writes it: type 34, a 1
+/// at `d[88..92]` where every other licence has it at `d[100..104]`.
+pub fn license_dat_al(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_DAT_LEN] {
+    dat(content_id, PS5_DRM, UNLOCK_ONLY, Some(key))
+}
+
 fn dat(
     content_id: &str,
     drm_type: u16,
@@ -89,7 +98,8 @@ fn dat(
     d[82..84].copy_from_slice(&drm_type.to_be_bytes());
     d[84..86].copy_from_slice(&content_type.to_be_bytes());
     d[86..88].copy_from_slice(&(if key.is_some() { 0u16 } else { 3 }).to_be_bytes());
-    d[103] = 1;
+    let one = if content_type == UNLOCK_ONLY { 91 } else { 103 };
+    d[one] = 1;
 
     // The key block: the second half of SHA-256(content id padded to 48), encrypted under the
     // debug key with the first half as the IV, which is also stored in the clear before it.
@@ -133,6 +143,15 @@ pub fn license_info_for(content_id: &str, content_type: u16) -> [u8; LICENSE_INF
 pub fn license_info_ac(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN] {
     let mut d = license_info_for(content_id, ADDITIONAL_CONTENT);
     d[48..64].copy_from_slice(&key);
+    d
+}
+
+/// The `license.info` that goes with [`license_dat_al`]: type 34, its 1 at `d[64..68]`.
+pub fn license_info_al(content_id: &str, key: [u8; 16]) -> [u8; LICENSE_INFO_LEN] {
+    let mut d = license_info_ac(content_id, key);
+    d[64..80].fill(0);
+    d[67] = 1;
+    d[70..72].copy_from_slice(&UNLOCK_ONLY.to_be_bytes());
     d
 }
 
@@ -225,5 +244,22 @@ mod tests {
         // Only the last blocks of the secret and the signature differ.
         assert_eq!(dat[..736], plain[..736]);
         assert_ne!(dat[736..768], plain[736..768]);
+    }
+
+    #[test]
+    fn an_unlock_only_licence_is_of_its_own_type() {
+        let key = [0x0b; 16];
+        let (al, ac) = (license_dat_al(CID, key), license_dat_ac(CID, key));
+        assert_eq!(
+            al[84..104],
+            [0, 34, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(al[608..768], ac[608..768]);
+        let info = license_info_al(CID, key);
+        assert_eq!(info[48..64], key);
+        assert_eq!(
+            info[64..80],
+            [0, 0, 0, 1, 0, 0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
     }
 }

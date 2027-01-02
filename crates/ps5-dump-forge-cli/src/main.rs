@@ -37,7 +37,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--kraken fast|balanced|smallest|stored]
                          [--restore-metadata [--metadata-url <url|file>] [--original-runtime]]
        ps5-dump-forge ps4-update <update folder> <game.pkg> [<output folder>]
-       ps5-dump-forge dlc-licence <content id> <title> [<output folder>] [--entitlement-key <hex>]
+       ps5-dump-forge dlc-licence <content id> <title> [<output folder>] [--entitlement-key <hex>] [--psac]
        ps5-dump-forge serve [--port N] --root <dir> [--root <dir>]...
        ps5-dump-forge update [--install]
 
@@ -52,7 +52,8 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             make the package of a PS4 or PS5 DLC of yours that holds no files and only unlocks what its
             game has, for a backup of that game (a DLC with files is converted from its folder).
             --entitlement-key: the key Sony's has, 32 hex digits; a game that asks for it does not
-            take the DLC without
+            take the DLC without. --psac: for a PS5 DLC that Sony's list of what you own calls PSAC,
+            not PSAL (the dumper goes by that list itself); the game can tell them apart
   edit      change a game folder's or image's files without mounting it: --add copies a file or
             folder from this computer to a game path, --delete removes one, --rename moves one,
             --mkdir makes an empty one; --rebuild writes a new image beside the source instead
@@ -213,6 +214,7 @@ enum Cli {
         title: String,
         dir: PathBuf,
         key: Option<[u8; 16]>,
+        unlock_only: bool,
     },
     Inspect {
         path: PathBuf,
@@ -273,6 +275,9 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             })
             .collect::<Result<Vec<String>, String>>()?;
         let mut key = None;
+        let all = rest.len();
+        rest.retain(|a| a != "--psac");
+        let unlock_only = rest.len() == all;
         if let Some(at) = rest.iter().position(|a| a == "--entitlement-key") {
             let hex = rest.get(at + 1).ok_or(usage)?;
             let read = ps5_dump_forge_core::entitlements::key(hex);
@@ -288,6 +293,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     .first()
                     .map_or_else(|| PathBuf::from("."), PathBuf::from),
                 key,
+                unlock_only,
             }),
             _ => Err(usage.into()),
         };
@@ -523,6 +529,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     playgo_languages,
                     keep_data,
                     entitlement_key,
+                    unlock_only: false,
                     dlc_beside: false,
                     dlc_names: Vec::new(),
                     verify_sums,
@@ -708,6 +715,7 @@ fn base_request(source: PathBuf, format: Format) -> ConvertRequest {
         playgo_languages: None,
         keep_data: false,
         entitlement_key: None,
+        unlock_only: false,
         dlc_beside: false,
         dlc_names: Vec::new(),
         verify_sums: false,
@@ -923,7 +931,8 @@ fn main() -> ExitCode {
             title,
             dir,
             key,
-        } => dlc_licence(&id, &title, key, &dir),
+            unlock_only,
+        } => dlc_licence(&id, &title, key, unlock_only, &dir),
     }
 }
 
@@ -939,9 +948,15 @@ fn ps4_update(update: &Path, game: &Path, dir: &Path) -> ExitCode {
     }
 }
 
-fn dlc_licence(id: &str, title: &str, key: Option<[u8; 16]>, dir: &Path) -> ExitCode {
+fn dlc_licence(
+    id: &str,
+    title: &str,
+    key: Option<[u8; 16]>,
+    unlock_only: bool,
+    dir: &Path,
+) -> ExitCode {
     let made = match id.get(7..11) {
-        Some("PPSA") => ps5_dump_forge_core::ps5_parts::licence(id, title, key, dir),
+        Some("PPSA") => ps5_dump_forge_core::ps5_parts::licence(id, title, key, unlock_only, dir),
         _ => ps5_dump_forge_core::ps4_parts::licence(id, title, key, dir),
     };
     match made {

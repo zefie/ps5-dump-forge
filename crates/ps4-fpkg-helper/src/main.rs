@@ -113,7 +113,7 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
                 std::fs::remove_file(old)?;
             }
             let one = match title_id.starts_with("PPSA") {
-                true => ps5_parts::licence(&l.content_id, &l.name, key, Path::new(dir))?,
+                true => ps5_parts::licence(&l.content_id, &l.name, key, true, Path::new(dir))?,
                 false => licence(&l.content_id, &l.name, key, Path::new(dir))?,
             };
             settle_name(&one.path, titles)?;

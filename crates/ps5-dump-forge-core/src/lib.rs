@@ -340,6 +340,10 @@ pub struct ConvertRequest {
     /// licence.
     #[serde(default)]
     pub entitlement_key: Option<String>,
+    /// For the same: Sony's licence of it is one that only unlocks something (`PSAL`), which a game
+    /// can tell. Set by the job from what it is made of.
+    #[serde(default)]
+    pub unlock_only: bool,
     /// With [`Self::dlc`]: the ids are folders beside the source ([`Inspection::dlc_beside`]), not its `dlc_emu.ini`'s.
     #[serde(default)]
     pub dlc_beside: bool,

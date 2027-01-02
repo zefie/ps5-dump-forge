@@ -369,8 +369,17 @@ pub fn playgo_scenario_extra(language: Option<&str>, game: &GameLanguages) -> Ex
 
 /// The debug license entries for `content_id`: `license.dat` (0x0400, key 3) and
 /// `license.info` (0x0401, key 4), as in Sony's and LibProsperoPkg's packages.
-pub fn license_extras(content_id: &str, ac_key: Option<[u8; 16]>) -> Vec<ExtraEntry> {
+/// `unlock_only`: additional content without files, whose licence is of a type of its own.
+pub fn license_extras(
+    content_id: &str,
+    ac_key: Option<[u8; 16]>,
+    unlock_only: bool,
+) -> Vec<ExtraEntry> {
     let (dat, info) = match ac_key {
+        Some(k) if unlock_only => (
+            crate::license::license_dat_al(content_id, k).to_vec(),
+            crate::license::license_info_al(content_id, k).to_vec(),
+        ),
         Some(k) => (
             crate::license::license_dat_ac(content_id, k).to_vec(),
             crate::license::license_info_ac(content_id, k).to_vec(),
@@ -1394,7 +1403,7 @@ mod tests {
 
         // The game's own layout: Publishing Tools 2.79's order, names, digests and flags.
         let mut own = extras.clone();
-        own.extend(license_extras(id, None));
+        own.extend(license_extras(id, None, false));
         for (id, name) in [
             (0x120B, "icon0_10.png"),
             (0x3000, "playgo-scenario.json"),

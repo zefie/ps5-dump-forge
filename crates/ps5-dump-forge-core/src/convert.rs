@@ -1152,8 +1152,11 @@ pub(crate) fn build(
     {
         source = Box::new(crate::ps4::open_pkg(&req.source)?.with_entries());
     }
+    let mut unlock_only = req.unlock_only;
     let (source, found) = match dlc {
         Some(id) => {
+            let mut source = source;
+            unlock_only |= crate::dlc::is_licence(source.as_mut(), id);
             let (tree, line, found) = crate::dlc::package(source, id)?;
             ctx.log(line);
             (tree, found)
@@ -1189,6 +1192,10 @@ pub(crate) fn build(
                 }
                 _ => None,
             };
+            // One that is rebuilt stays of its type.
+            unlock_only |= plain
+                && kind == Kind::Pkg
+                && crate::package::dlc_licence(&req.source).is_some_and(|l| l.1);
             // The builder refuses a key on anything but additional content: an auto-found one is dropped.
             let found = found.filter(|(_, from)| {
                 from == "typed key" || {
@@ -1211,10 +1218,13 @@ pub(crate) fn build(
             (source, found)
         }
     };
-    if let Some((key, from)) = found {
+    if let Some((_, from)) = &found {
         ctx.log(format!("fpkg: entitlement key from {from}"));
+    }
+    if found.is_some() || unlock_only {
         keyed = ConvertRequest {
-            entitlement_key: Some(key),
+            entitlement_key: found.map(|f| f.0).or(req.entitlement_key.clone()),
+            unlock_only,
             ..req.clone()
         };
         req = &keyed;

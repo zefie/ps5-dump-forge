@@ -243,8 +243,13 @@ pub(crate) fn peek(path: &Path) -> anyhow::Result<ps5_dump_forge_fpkg::Peek> {
 
 /// The key in the licence of the additional-content package `path`.
 pub(crate) fn licence_key(path: &Path) -> Option<[u8; 16]> {
+    dlc_licence(path).map(|l| l.0).filter(|k| *k != [0; 16])
+}
+
+/// That key, zeros and all, and whether the licence is one that only unlocks something.
+pub(crate) fn dlc_licence(path: &Path) -> Option<([u8; 16], bool)> {
     let (file, len) = crate::net::open_pkg_file(path).ok()?;
-    ps5_dump_forge_fpkg::entitlement_key(file, len)
+    ps5_dump_forge_fpkg::dlc_licence(file, len)
 }
 
 /// The 16 bytes of 32 hex digits.
@@ -344,6 +349,7 @@ fn build_request(
     // Validated in preflight.
     request.language = req.playgo_languages.clone();
     request.entitlement_key = req.entitlement_key.as_deref().and_then(entitlement_key);
+    request.unlock_only = req.unlock_only;
     request.level = match req.kraken_level {
         KrakenLevel::Fast => Level::Fast,
         KrakenLevel::Balanced => Level::Balanced,

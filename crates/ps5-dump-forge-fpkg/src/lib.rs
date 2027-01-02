@@ -660,9 +660,10 @@ pub fn peek(file: Box<dyn ReadSeek>, len: u64, max_param: u64) -> Result<Peek> {
 }
 
 /// The entitlement key of an additional-content PS5 package: `license.info` (0x0401, protected)
-/// carries it at 0x30 when its type (0x40, big-endian) is 33. `None` for anything else, a key of
-/// zeros (what a package without one holds) or on any read problem.
-pub fn entitlement_key(file: Box<dyn ReadSeek>, len: u64) -> Option<[u8; 16]> {
+/// carries it at 0x30 when its type (0x44, big-endian) is 33, or 34: one that only unlocks something
+/// (then also `true`). `None` for anything else or on any read problem; a package without a key
+/// holds zeros.
+pub fn dlc_licence(file: Box<dyn ReadSeek>, len: u64) -> Option<([u8; 16], bool)> {
     let mut pkg = Pkg::new(file, len);
     if lih::is_lih_at(&mut pkg).ok()? || is_ps4(&mut pkg).ok()? {
         return None;
@@ -680,7 +681,11 @@ pub fn entitlement_key(file: Box<dyn ReadSeek>, len: u64) -> Option<[u8; 16]> {
         protected::plaintext(&mut pkg, &cnt, &e, DEFAULT_PASSCODE).ok()?
     };
     let key: [u8; 16] = info.get(0x30..0x40)?.try_into().ok()?;
-    (info.get(0x40..0x48)? == 33u64.to_be_bytes() && key != [0; 16]).then_some(key)
+    match info.get(0x44..0x48)? {
+        [0, 0, 0, 33] => Some((key, false)),
+        [0, 0, 0, 34] => Some((key, true)),
+        _ => None,
+    }
 }
 
 /// The package starts with a PS4 package's magic.

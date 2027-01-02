@@ -217,6 +217,7 @@ mod tests {
             playgo_languages: None,
             keep_data: false,
             entitlement_key: None,
+            unlock_only: false,
             dlc_beside: false,
             dlc_names: Vec::new(),
             verify_sums: false,

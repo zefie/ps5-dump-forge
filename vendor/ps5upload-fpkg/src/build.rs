@@ -106,6 +106,8 @@ pub struct BuildRequest {
     /// The entitlement key of an additional-content package, written into its licence (type 33).
     /// Refused for anything else.
     pub entitlement_key: Option<[u8; 16]>,
+    /// Additional content that Sony's licence calls unlock-only (`PSAL`).
+    pub unlock_only: bool,
 }
 
 /// The game as the build reads it, made from the source as it was opened, or why it can't be.
@@ -154,6 +156,7 @@ impl BuildRequest {
             playgo_placeholders: true,
             imports_ampr: None,
             entitlement_key: None,
+            unlock_only: false,
             delta: None,
         }
     }
@@ -191,6 +194,7 @@ impl BuildRequest {
             playgo_placeholders: false,
             imports_ampr: None,
             entitlement_key: None,
+            unlock_only: false,
             delta: None,
         }
     }
@@ -1129,7 +1133,11 @@ fn prepare_with(
     // Additional content without a key still needs its own licence type: with an application's
     // the console lists it as another kind of package, and the game does not find it.
     let ac_key = is_dlc.then(|| request.entitlement_key.unwrap_or_default());
-    extras.extend(cnt_write::license_extras(&content_id, ac_key));
+    extras.extend(cnt_write::license_extras(
+        &content_id,
+        ac_key,
+        request.unlock_only,
+    ));
     // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
     // stale copies, but what they say about languages is the game's. Packages used to declare
     // all 31 languages for a game that has neither file, and the console then listed a language
