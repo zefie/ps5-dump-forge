@@ -16,7 +16,8 @@
 //!
 //! `owned` makes the packages of the title's DLC that hold no files, as far as the console's
 //! account has them; the size it answers is how many. A PS5 one that has an entitlement key gets none
-//! when that is not known.
+//! when that is not known. One with files that is not installed is only named, but for a PS5 one whose
+//! size says that it has none. The labels are of the DLC to leave alone: installed, or packed before.
 //!
 //! Two more lines may come before these: `keys` and a file of `<label> <32 hex digits>` lines, for
 //! `owned`, or `key` and 32 hex digits, for `addon` and `addon-ps5`. Before those, a line `titles`
@@ -125,7 +126,27 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
         }
         // Those have to be downloaded before anything can be made of them.
         for l in ps5_dump_forge_core::entitlements::with_files(Path::new(db), title_id)? {
-            if !installed.iter().any(|i| l.content_id.ends_with(i.as_str())) {
+            if installed.iter().any(|i| l.content_id.ends_with(i.as_str())) {
+                continue;
+            }
+            // Sony's own type, as it is not the unlock-only one: only its size says that it is empty.
+            let key = keys.of(&l.content_id);
+            if title_id.starts_with("PPSA") && l.looks_empty() && key.is_some() {
+                let old = Path::new(dir).join(format!("{}.pkg", l.content_id));
+                if old.exists() {
+                    std::fs::remove_file(old)?;
+                }
+                let one = ps5_parts::licence(&l.content_id, &l.name, key, false, Path::new(dir))?;
+                settle_name(&one.path, titles)?;
+                made += 1;
+                say(format_args!(
+                    "L DLC that is not installed: {} ({}). Its package is made without files, as Sony's is \
+                     only {} KB. Should the game miss something, install Sony's and dump that",
+                    l.name,
+                    l.content_id,
+                    l.size >> 10
+                ));
+            } else {
                 say(format_args!(
                     "L DLC you own that is NOT INSTALLED here: {} ({})",
                     l.name, l.content_id

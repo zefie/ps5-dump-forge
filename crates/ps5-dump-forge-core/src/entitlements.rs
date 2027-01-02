@@ -13,6 +13,20 @@ pub struct Licence {
     pub name: String,
     /// Sony's has an entitlement key: the game may not take a package without it.
     pub keyed: bool,
+    /// Sony's package, 0 when the list does not tell.
+    pub size: u64,
+}
+
+/// Sony's package of a PS5 DLC with files is larger than this. One with none is 1.0 to 1.5 MB, most
+/// of it the icon (Saints Row, FINAL FANTASY VII REBIRTH and REMAKE). The dumper's `dlc_owned.c` has
+/// the same number.
+const EMPTY_MAX: u64 = 0x17_0000;
+
+impl Licence {
+    /// Too small to hold files, as far as the size tells.
+    pub fn looks_empty(&self) -> bool {
+        (1..=EMPTY_MAX).contains(&self.size)
+    }
 }
 
 /// The entitlement keys a console gave, `<label> <32 hex digits>` a line, as `entitlements.txt`.
@@ -237,8 +251,15 @@ fn owned(path: &Path, title_id: &str, kind_of: &str, others: bool) -> anyhow::Re
                 .into_iter()
                 .flatten())
             .any(|a| a["entitlementKeyFlag"] == true);
+            let size = (json["entitlementAttributes"]
+                .as_array()
+                .into_iter()
+                .flatten())
+            .filter_map(|a| a["packageFileSize"].as_u64())
+            .max();
             if !found.iter().any(|l| l.content_id == *id) {
                 found.push(Licence {
+                    size: size.unwrap_or(0),
                     keyed,
                     content_id: id.clone(),
                     name: name.to_string(),
@@ -310,7 +331,7 @@ mod tests {
     fn active_licences_of_a_title_are_found() {
         let row = |n, id: &str, kind: &str, active, related: &str, name: &str| {
             let json = format!(
-                r#"{{"relatedTitles":["{related}_00"],"gameMeta":{{"name":"{name}"}},"entitlementAttributes":[{{"entitlementKeyFlag":{}}}]}}"#,
+                r#"{{"relatedTitles":["{related}_00"],"gameMeta":{{"name":"{name}"}},"entitlementAttributes":[{{"entitlementKeyFlag":{},"packageFileSize":1179648}}]}}"#,
                 name == "Costume"
             );
             cell(
@@ -461,6 +482,19 @@ mod tests {
         let files = with_files(&path, "PPSA00001").unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name, "With files");
+        assert!(files[0].looks_empty());
+        for (size, empty) in [
+            (0, false),
+            (1, true),
+            (EMPTY_MAX, true),
+            (EMPTY_MAX + 1, false),
+        ] {
+            let one = Licence {
+                size,
+                ..files[0].clone()
+            };
+            assert_eq!(one.looks_empty(), empty);
+        }
         assert!(with_files(&path, "CUSA07023").unwrap().is_empty());
         // Cut short or scrambled: an error or less, never a panic.
         for n in 0..file.len() / 97 {
