@@ -56,11 +56,12 @@ pub fn ps4_license_ac(content_id: &str, key: [u8; 16]) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// The same of one without files (`pkg_ps4_ac_nodata`).
-pub fn ps4_license_al(content_id: &str) -> (Vec<u8>, Vec<u8>) {
+pub fn ps4_license_al(content_id: &str, key: [u8; 16]) -> (Vec<u8>, Vec<u8>) {
     let mut info = license_info_for(content_id, 0x1C);
+    info[48..64].copy_from_slice(&key);
     info[64..68].copy_from_slice(&1u32.to_be_bytes());
     (
-        dat(content_id, 0xF, 0x1C, Some([0; 16])).to_vec(),
+        dat(content_id, 0xF, 0x1C, Some(key)).to_vec(),
         info.to_vec(),
     )
 }
@@ -211,5 +212,18 @@ mod tests {
         assert_eq!(&old[84..88], &[0, 32, 0, 3]);
         assert_eq!(old, license_dat_for(CID, PS5_DRM, APPLICATION));
         assert_eq!(license_info(CID)[48..64], [0; 16]);
+    }
+
+    #[test]
+    fn a_ps4_licence_without_files_holds_its_key() {
+        let cid = "UP0177-CUSA07023_00-SONICMANIA000001";
+        let (dat, info) = ps4_license_al(cid, [7; 16]);
+        assert_eq!(info[48..64], [7; 16]);
+        assert_eq!(info[64..72], [0, 0, 0, 1, 0, 0, 0, 0x1C]);
+        let (plain, none) = ps4_license_al(cid, [0; 16]);
+        assert_eq!(none[48..64], [0; 16]);
+        // Only the last blocks of the secret and the signature differ.
+        assert_eq!(dat[..736], plain[..736]);
+        assert_ne!(dat[736..768], plain[736..768]);
     }
 }

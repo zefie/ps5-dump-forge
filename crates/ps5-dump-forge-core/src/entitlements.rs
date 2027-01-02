@@ -11,6 +11,42 @@ use anyhow::{Context, bail};
 pub struct Licence {
     pub content_id: String,
     pub name: String,
+    /// Sony's has an entitlement key: the game may not take a package without it.
+    pub keyed: bool,
+}
+
+/// The entitlement keys a console gave, `<label> <32 hex digits>` a line, as `entitlements.txt`.
+#[derive(Debug, Default)]
+pub struct Keys(Vec<(String, [u8; 16])>);
+
+impl Keys {
+    pub fn read(path: &Path) -> anyhow::Result<Self> {
+        let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
+        let keys = text.lines().filter(|l| !l.trim().is_empty()).map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            match words[..] {
+                [label, key] if label.len() == 16 => {
+                    crate::package::entitlement_key(key).map(|k| (label.to_string(), k))
+                }
+                _ => None,
+            }
+            .with_context(|| format!("{}: not `<label> <32 hex digits>`", path.display()))
+        });
+        Ok(Self(keys.collect::<anyhow::Result<_>>()?))
+    }
+
+    /// The key of the DLC `content_id`; zeros are none.
+    pub fn of(&self, content_id: &str) -> Option<[u8; 16]> {
+        let label = content_id.get(20..)?;
+        (self.0.iter().find(|(l, _)| l == label))
+            .map(|(_, k)| *k)
+            .filter(|k| *k != [0; 16])
+    }
+}
+
+/// 32 hex digits as a key.
+pub fn key(hex: &str) -> Option<[u8; 16]> {
+    crate::package::entitlement_key(hex)
 }
 
 #[derive(Debug, PartialEq)]
@@ -198,8 +234,14 @@ fn owned(path: &Path, title_id: &str, kind_of: &str, others: bool) -> anyhow::Re
             let name = (json["gameMeta"]["name"].as_str())
                 .or_else(|| json["productMeta"]["name"].as_str())
                 .unwrap_or("DLC");
+            let keyed = (json["entitlementAttributes"]
+                .as_array()
+                .into_iter()
+                .flatten())
+            .any(|a| a["entitlementKeyFlag"] == true);
             if !found.iter().any(|l| l.content_id == *id) {
                 found.push(Licence {
+                    keyed,
                     content_id: id.clone(),
                     name: name.to_string(),
                 });
@@ -269,8 +311,10 @@ mod tests {
     #[test]
     fn active_licences_of_a_title_are_found() {
         let row = |n, id: &str, kind: &str, active, related: &str, name: &str| {
-            let json =
-                format!(r#"{{"relatedTitles":["{related}_00"],"gameMeta":{{"name":"{name}"}}}}"#);
+            let json = format!(
+                r#"{{"relatedTitles":["{related}_00"],"gameMeta":{{"name":"{name}"}},"entitlementAttributes":[{{"entitlementKeyFlag":{}}}]}}"#,
+                name == "Costume"
+            );
             cell(
                 n,
                 &[
@@ -396,6 +440,23 @@ mod tests {
         let ps5 = licences(&path, "PPSA00001").unwrap();
         assert_eq!(ps5.len(), 1);
         assert_eq!(ps5[0].name, "Costume");
+        assert!(ps5[0].keyed && !got[0].keyed);
+        let list = dir.join("keys.txt");
+        let one = "0123456789abcdef0123456789ABCDEF";
+        std::fs::write(
+            &list,
+            format!(
+                "COSTUME000000001 {one}\n\nNOTHING000000000 {}\n",
+                "0".repeat(32)
+            ),
+        )
+        .unwrap();
+        let keys = Keys::read(&list).unwrap();
+        assert_eq!(keys.of(&ps5[0].content_id), key(one));
+        assert_eq!(keys.of("UP0001-PPSA00001_00-NOTHING000000000"), None);
+        assert_eq!(keys.of("UP0001-PPSA00001_00-UNKNOWN000000000"), None);
+        std::fs::write(&list, "COSTUME000000001 12\n").unwrap();
+        assert!(Keys::read(&list).is_err());
         let files = with_files(&path, "PPSA00001").unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name, "With files");

@@ -1669,6 +1669,8 @@ pub struct Options {
     pub zlib_level: u32,
     /// The package of the game that this one, an update (CATEGORY `gp`), is for.
     pub base: Option<Base>,
+    /// An add-on's entitlement key. Default: its `license.info`'s, else zeros.
+    pub entitlement_key: Option<[u8; 16]>,
 }
 
 /// What an update's package says of the game's it goes over. Read from two of Sony's (Sonic Mania
@@ -1902,6 +1904,7 @@ pub fn finish(
     cancel: &AtomicBool,
 ) -> Result<Written> {
     let options = Options {
+        entitlement_key: None,
         time: Some(stash.time),
         zlib_level: stash.zlib_level,
         base,
@@ -2590,8 +2593,15 @@ pub fn today() -> String {
 }
 
 /// Writes the package of a PS4 DLC that only unlocks what its game has (type AL, LibOrbisPkg's
-/// `pkg_ps4_ac_nodata`): `param.sfo` and a debug licence. `date`: `yyyymmdd`, its creation date.
-pub fn write_licence(content_id: &str, title: &str, date: &str, out: &mut File) -> Result<u64> {
+/// `pkg_ps4_ac_nodata`): `param.sfo` and a debug licence with the entitlement key `key` (zeros:
+/// none). `date`: `yyyymmdd`, its creation date.
+pub fn write_licence(
+    content_id: &str,
+    title: &str,
+    key: [u8; 16],
+    date: &str,
+    out: &mut File,
+) -> Result<u64> {
     let shaped = content_id.len() == 36
         && content_id.is_ascii()
         && &content_id[6..7] == "-"
@@ -2627,7 +2637,7 @@ pub fn write_licence(content_id: &str, title: &str, date: &str, out: &mut File) 
     ])?;
     let passcode = DEFAULT_PASSCODE;
     let ekpfs = package_key(content_id, passcode, 1);
-    let (licence, licence_info) = license::ps4_license_al(content_id);
+    let (licence, licence_info) = license::ps4_license_al(content_id, key);
     // As every package: the fixed ones, then the licence, param.sfo and the reserved one.
     let mut entries = vec![
         Entry::new(0x10, None, entry_keys(content_id, passcode)),
@@ -3010,6 +3020,7 @@ fn write_phase(
         .map(|(_, info)| info)
         .filter(|i| i[..36] == *content_id.as_bytes() && i[0x44..0x48] == [0, 0, 0, 0x1B])
         .map_or([0u8; 16], |i| i[0x30..0x40].try_into().expect("16 bytes"));
+    let ac_key = options.entitlement_key.unwrap_or(ac_key);
     let kept = kept.filter(|_| !addon);
     let made_licence = kept.is_none();
     let (licence, licence_info) = kept.unwrap_or_else(|| {
@@ -4054,6 +4065,7 @@ mod tests {
             .open(&path)
             .unwrap();
         let options = Options {
+            entitlement_key: None,
             time: Some(1_700_000_000),
             zlib_level,
             base: None,
@@ -4214,6 +4226,7 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let options = Options {
+            entitlement_key: None,
             time: Some(1_700_000_000),
             zlib_level: 6,
             base: None,
@@ -4341,6 +4354,7 @@ mod tests {
             .open(&path)
             .unwrap();
         let options = Options {
+            entitlement_key: None,
             time: Some(1_700_000_000),
             zlib_level: 6,
             base: None,
@@ -4416,6 +4430,7 @@ mod tests {
                 .open(&path)
                 .unwrap();
             let options = Options {
+                entitlement_key: None,
                 time: Some(1_700_000_000),
                 zlib_level: 6,
                 base,
@@ -4550,6 +4565,7 @@ mod tests {
             .unwrap();
         let cancel = AtomicBool::new(false);
         let options = Options {
+            entitlement_key: None,
             time: Some(1_700_000_000),
             zlib_level: 0,
             base: None,
@@ -4575,7 +4591,7 @@ mod tests {
         let path = d.join("dlc.pkg");
         let mut out = std::fs::File::create(&path).unwrap();
         let id = "UP0177-CUSA07023_00-SONICMANIA000001";
-        let size = write_licence(id, "Encore DLC", "20230403", &mut out).unwrap();
+        let size = write_licence(id, "Encore DLC", [0; 16], "20230403", &mut out).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!((size, bytes.len()), (0x80000, 0x80000));
         let hex: String = sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -4591,14 +4607,14 @@ mod tests {
             "UP0177-CUSA07023_00-short",
             "up0177-CUSA07023_00-SONICMANIA000001",
         ] {
-            assert!(write_licence(bad, "x", "20230403", &mut out).is_err());
+            assert!(write_licence(bad, "x", [0; 16], "20230403", &mut out).is_err());
         }
         // Whole names up to 127 bytes, and only whole characters of a longer one.
         let car = "Persona 5 Phantom Thieves Logo Morgana Car Sticker";
         let long = "\u{3042}".repeat(50);
         for (title, kept) in [(car, car), (&long, &long[..126])] {
             let mut out = std::fs::File::create(&path).unwrap();
-            write_licence(id, title, "20230403", &mut out).unwrap();
+            write_licence(id, title, [0; 16], "20230403", &mut out).unwrap();
             let bytes = std::fs::read(&path).unwrap();
             let kept = [kept.as_bytes(), b"\0"].concat();
             assert!(bytes.windows(kept.len()).any(|w| w == kept), "{title}");

@@ -1126,10 +1126,10 @@ fn prepare_with(
     if request.entitlement_key.is_some() && !is_dlc {
         return format_err("an entitlement key belongs to additional content only".to_string());
     }
-    extras.extend(cnt_write::license_extras(
-        &content_id,
-        request.entitlement_key,
-    ));
+    // Additional content without a key still needs its own licence type: with an application's
+    // the console lists it as another kind of package, and the game does not find it.
+    let ac_key = is_dlc.then(|| request.entitlement_key.unwrap_or_default());
+    extras.extend(cnt_write::license_extras(&content_id, ac_key));
     // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
     // stale copies, but what they say about languages is the game's. Packages used to declare
     // all 31 languages for a game that has neither file, and the console then listed a language

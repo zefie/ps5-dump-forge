@@ -15,10 +15,11 @@
 //! ```
 //!
 //! `owned` makes the packages of the title's DLC that hold no files, as far as the console's
-//! account has them; the size it answers is how many.
+//! account has them; the size it answers is how many. A PS5 one that has an entitlement key gets none
+//! when that is not known.
 //!
-//! ```text
-//! ```
+//! Two more lines may come before these: `keys` and a file of `<label> <32 hex digits>` lines, for
+//! `owned`, or `key` and 32 hex digits, for `addon` and `addon-ps5`.
 //!
 //! Each line of output starts with `P` (done, total, what is done), `L` (for the log), `OK` (the
 //! package's size and path) or `ERR` (why not). It stops when the cancel file appears.
@@ -30,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use ps5_dump_forge_core::entitlements::{self, Keys};
 use ps5_dump_forge_core::ps4_parts::{Half, addon, begin, begin_update, finish, licence};
 use ps5_dump_forge_core::ps5_parts;
 
@@ -44,6 +46,18 @@ fn say(line: std::fmt::Arguments) {
 }
 
 fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
+    let (mut keys, mut key) = (Keys::default(), None);
+    let args = match args {
+        [what, file, rest @ ..] if what == "keys" => {
+            keys = Keys::read(Path::new(file))?;
+            rest
+        }
+        [what, hex, rest @ ..] if what == "key" => {
+            key = Some(entitlements::key(hex).context("the key is not 32 hex digits")?);
+            rest
+        }
+        _ => args,
+    };
     let mut last: Option<(Instant, &'static str)> = None;
     let mut progress = |what: &'static str, done: u64, of: u64| {
         let due = last.is_none_or(|(t, w)| w != what || t.elapsed() > Duration::from_millis(500));
@@ -61,8 +75,8 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
     {
         let [mount, loose, part, dir] = [mount, loose, part, dir].map(Path::new);
         let made = match cmd.as_str() {
-            "addon" => addon(mount, loose, part, dir, &mut progress, cancel)?,
-            _ => ps5_parts::addon(mount, loose, part, dir, &mut progress, cancel)?,
+            "addon" => addon(mount, loose, part, dir, key, &mut progress, cancel)?,
+            _ => ps5_parts::addon(mount, loose, part, dir, key, &mut progress, cancel)?,
         };
         return Ok(format!("{} {}", made.size, made.path.display()));
     }
@@ -70,15 +84,34 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
         && cmd == "owned"
     {
         let owned = ps5_dump_forge_core::entitlements::licences(Path::new(db), title_id)?;
+        let mut made = 0;
         for l in &owned {
+            let key = keys.of(&l.content_id);
+            if l.keyed && key.is_none() {
+                // Nothing reads a PS4 game's keys yet, and many such games never ask for one.
+                let ps5 = title_id.starts_with("PPSA");
+                say(format_args!(
+                    "L WARNING: DLC {} ({}) has an entitlement key, which is not known: {}",
+                    l.name,
+                    l.content_id,
+                    match ps5 {
+                        true => "LEFT OUT, the game would not take it",
+                        false => "the game may not take its package",
+                    }
+                ));
+                if ps5 {
+                    continue;
+                }
+            }
             let old = Path::new(dir).join(format!("{}.pkg", l.content_id));
             if old.exists() {
                 std::fs::remove_file(old)?;
             }
             match title_id.starts_with("PPSA") {
-                true => ps5_parts::licence(&l.content_id, &l.name, Path::new(dir))?,
-                false => licence(&l.content_id, &l.name, Path::new(dir))?,
+                true => ps5_parts::licence(&l.content_id, &l.name, key, Path::new(dir))?,
+                false => licence(&l.content_id, &l.name, key, Path::new(dir))?,
             };
+            made += 1;
             say(format_args!(
                 "L DLC without files: {} ({})",
                 l.name, l.content_id
@@ -93,7 +126,7 @@ fn run(args: &[String], cancel: &AtomicBool) -> anyhow::Result<String> {
                 ));
             }
         }
-        return Ok(format!("{} {dir}", owned.len()));
+        return Ok(format!("{made} {dir}"));
     }
     let (part, state) = match args {
         [_, part, state, ..] => (Path::new(part), Path::new(state)),

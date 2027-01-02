@@ -492,6 +492,7 @@ pub fn addon(
     loose: &Path,
     part: &Path,
     dir: &Path,
+    key: Option<[u8; 16]>,
     progress: Report,
     cancel: &AtomicBool,
 ) -> anyhow::Result<Finished> {
@@ -509,7 +510,7 @@ pub fn addon(
     }
     let mut tree: Box<dyn SourceTree> = Box::new(View::new(Box::new(laid), &HashSet::new()));
     build_addon(tree.as_mut())?;
-    pack_addon(tree, part, dir, progress, cancel)
+    pack_addon(tree, part, dir, key, progress, cancel)
 }
 
 /// A tree of one generated `param.json`.
@@ -533,8 +534,14 @@ impl SourceTree for Alone {
 }
 
 /// Writes `<content id>.pkg` into `dir`: a DLC of a PS5 game that holds no files and only unlocks
-/// what the game has, as `dlc::package` makes of a `[PSAL]` entry. Never replaces a file.
-pub fn licence(content_id: &str, title: &str, dir: &Path) -> anyhow::Result<Finished> {
+/// what the game has, as `dlc::package` makes of a `[PSAL]` entry. A game that asks for the DLC's
+/// entitlement key `key` takes no package without it. Never replaces a file.
+pub fn licence(
+    content_id: &str,
+    title: &str,
+    key: Option<[u8; 16]>,
+    dir: &Path,
+) -> anyhow::Result<Finished> {
     if crate::dlc::content_id_of(content_id).as_deref() != Some(content_id) {
         bail!("{content_id} is not a content id");
     }
@@ -550,7 +557,7 @@ pub fn licence(content_id: &str, title: &str, dir: &Path) -> anyhow::Result<Fini
     let part = dir.join(format!("{content_id}.pkg.part"));
     let quiet = &mut |_: &'static str, _: u64, _: u64| {};
     let tree = Box::new(Alone(vec![file], param));
-    let made = pack_addon(tree, &part, dir, quiet, &AtomicBool::new(false));
+    let made = pack_addon(tree, &part, dir, key, quiet, &AtomicBool::new(false));
     if made.is_err() {
         let _ = std::fs::remove_file(&part);
     }
@@ -574,6 +581,7 @@ fn pack_addon(
     mut tree: Box<dyn SourceTree>,
     part: &Path,
     dir: &Path,
+    key: Option<[u8; 16]>,
     progress: Report,
     cancel: &AtomicBool,
 ) -> anyhow::Result<Finished> {
@@ -581,7 +589,9 @@ fn pack_addon(
         cancel: Some(cancel),
         ..BuildControl::default()
     };
-    let prepared = build::prepare(tree.as_mut(), &request(part, None), &mut control)?;
+    let mut request = request(part, None);
+    request.entitlement_key = key;
+    let prepared = build::prepare(tree.as_mut(), &request, &mut control)?;
     let mut out = create(part)?;
     let what = ["Packing DLC", "Checking the DLC"];
     let made = write(
@@ -824,25 +834,27 @@ mod tests {
         let quiet = &mut |_: &'static str, _: u64, _: u64| {};
         put(&mount, "maps/a.bin", &data(9, 500_000));
         put(&loose, "sce_sys/param.json", br#"{"contentId":"UP0000-PPSA01234_00-TESTDLC000000001","contentVersion":"01.000.000","titleId":"PPSA01234","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Maps"}}}"#);
-        let made = addon(&mount, &loose, &part, &dir, quiet, &cancel).unwrap();
+        let made = addon(&mount, &loose, &part, &dir, None, quiet, &cancel).unwrap();
         let name = made.path.file_name().unwrap();
         assert_eq!(name, "UP0000-PPSA01234_00-TESTDLC000000001.pkg");
         let (id, name) = ("UP0000-PPSA01234_00-COSTUME000000001", "Costume: \"A\"");
-        let one = licence(id, name, &dir).unwrap();
+        let one = licence(id, name, Some([7; 16]), &dir).unwrap();
         assert_eq!(one.path, dir.join(format!("{id}.pkg")));
         let mut pkg = FpkgSource::open(&one.path, None).unwrap();
         let param = pkg.read("sce_sys/param.json").unwrap();
         let param: serde_json::Value = serde_json::from_slice(&param).unwrap();
         assert_eq!(param["contentId"], id);
         assert_eq!(param["localizedParameters"]["en-US"]["titleName"], name);
-        assert!(crate::inspect(&one.path).unwrap().additional_content);
-        assert!(licence(id, name, &dir).is_err());
-        assert!(licence("../x", name, &dir).is_err());
+        let seen = crate::inspect(&one.path).unwrap();
+        assert!(seen.additional_content);
+        assert_eq!(seen.entitlement_key, Some("07".repeat(16)));
+        assert!(licence(id, name, None, &dir).is_err());
+        assert!(licence("../x", name, None, &dir).is_err());
 
         let mut pkg = FpkgSource::open(&made.path, None).unwrap();
         assert!(pkg.read("maps/a.bin").unwrap() == data(9, 500_000));
         put(&mount, "lib.prx", &locked(5000));
-        assert!(addon(&mount, &loose, &part, &dir, quiet, &cancel).is_err());
+        assert!(addon(&mount, &loose, &part, &dir, None, quiet, &cancel).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

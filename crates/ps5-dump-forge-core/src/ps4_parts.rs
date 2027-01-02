@@ -467,15 +467,21 @@ pub fn update(
 }
 
 /// Writes `<content id>.pkg` into `dir`: a DLC of a PS4 game that holds no files and only unlocks
-/// what the game has. Never replaces a file.
-pub fn licence(content_id: &str, title: &str, dir: &Path) -> anyhow::Result<Finished> {
+/// what the game has, with its entitlement key if it has one. Never replaces a file.
+pub fn licence(
+    content_id: &str,
+    title: &str,
+    key: Option<[u8; 16]>,
+    dir: &Path,
+) -> anyhow::Result<Finished> {
     let path = dir.join(format!("{content_id}.pkg"));
     let mut out = File::options()
         .write(true)
         .create_new(true)
         .open(&path)
         .with_context(|| path.display().to_string())?;
-    match write::write_licence(content_id, title, &write::today(), &mut out) {
+    let key = key.unwrap_or_default();
+    match write::write_licence(content_id, title, key, &write::today(), &mut out) {
         Ok(size) => Ok(Finished { path, size }),
         Err(e) => {
             drop(out);
@@ -487,12 +493,13 @@ pub fn licence(content_id: &str, title: &str, dir: &Path) -> anyhow::Result<Fini
 
 /// Packs a mounted DLC of a PS4 game, `mount`, into `dir`, named by its content id. `loose` holds
 /// what the mount lacks of `sce_sys`. A DLC with an encrypted executable is refused: nothing here
-/// decrypts those.
+/// decrypts those. `key` is its entitlement key.
 pub fn addon(
     mount: &Path,
     loose: &Path,
     part: &Path,
     dir: &Path,
+    key: Option<[u8; 16]>,
     progress: &mut dyn FnMut(&'static str, u64, u64),
     cancel: &AtomicBool,
 ) -> anyhow::Result<Finished> {
@@ -519,6 +526,7 @@ pub fn addon(
         .with_context(|| part.display().to_string())?;
     let options = write::Options {
         zlib_level: LEVEL,
+        entitlement_key: key,
         ..Default::default()
     };
     let written = write::write(
@@ -613,7 +621,17 @@ mod tests {
         .unwrap();
         put(&loose, "sce_sys/param.sfo", &params);
         let cancel = AtomicBool::new(false);
-        let make = || addon(&mount, &loose, &part, &dir, &mut |_, _, _| {}, &cancel);
+        let make = || {
+            addon(
+                &mount,
+                &loose,
+                &part,
+                &dir,
+                None,
+                &mut |_, _, _| {},
+                &cancel,
+            )
+        };
         let made = make().unwrap();
         assert_eq!(made.path, dir.join(format!("{cid}.pkg")));
         let mut pkg = crate::ps4::open_pkg(&made.path).unwrap();

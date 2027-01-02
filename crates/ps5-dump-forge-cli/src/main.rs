@@ -37,7 +37,7 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
                          [--kraken fast|balanced|smallest|stored]
                          [--restore-metadata [--metadata-url <url|file>] [--original-runtime]]
        ps5-dump-forge ps4-update <update folder> <game.pkg> [<output folder>]
-       ps5-dump-forge dlc-licence <content id> <title> [<output folder>]
+       ps5-dump-forge dlc-licence <content id> <title> [<output folder>] [--entitlement-key <hex>]
        ps5-dump-forge serve [--port N] --root <dir> [--root <dir>]...
        ps5-dump-forge update [--install]
 
@@ -50,7 +50,9 @@ usage: ps5-dump-forge inspect <path> [--json] [--password-stdin]
             without the update merged in); it goes over that package only
   dlc-licence
             make the package of a PS4 or PS5 DLC of yours that holds no files and only unlocks what its
-            game has, for a backup of that game (a DLC with files is converted from its folder)
+            game has, for a backup of that game (a DLC with files is converted from its folder).
+            --entitlement-key: the key Sony's has, 32 hex digits; a game that asks for it does not
+            take the DLC without
   edit      change a game folder's or image's files without mounting it: --add copies a file or
             folder from this computer to a game path, --delete removes one, --rename moves one,
             --mkdir makes an empty one; --rebuild writes a new image beside the source instead
@@ -210,6 +212,7 @@ enum Cli {
         id: String,
         title: String,
         dir: PathBuf,
+        key: Option<[u8; 16]>,
     },
     Inspect {
         path: PathBuf,
@@ -261,13 +264,21 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
         };
     }
     if command == "dlc-licence" {
-        let usage = "dlc-licence takes <content id> <title> [<output folder>]";
-        let rest = (args.by_ref())
+        let usage =
+            "dlc-licence takes <content id> <title> [<output folder>] [--entitlement-key <hex>]";
+        let mut rest = (args.by_ref())
             .map(|a| {
                 a.into_string()
                     .map_err(|_| "an argument is not text".to_string())
             })
             .collect::<Result<Vec<String>, String>>()?;
+        let mut key = None;
+        if let Some(at) = rest.iter().position(|a| a == "--entitlement-key") {
+            let hex = rest.get(at + 1).ok_or(usage)?;
+            let read = ps5_dump_forge_core::entitlements::key(hex);
+            key = Some(read.ok_or("--entitlement-key takes 32 hex digits")?);
+            rest.drain(at..at + 2);
+        }
         return match &rest[..] {
             [flag] if flag == "-h" || flag == "--help" => Ok(Cli::Help),
             [id, title, dir @ ..] if dir.len() < 2 => Ok(Cli::DlcLicence {
@@ -276,6 +287,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                 dir: dir
                     .first()
                     .map_or_else(|| PathBuf::from("."), PathBuf::from),
+                key,
             }),
             _ => Err(usage.into()),
         };
@@ -906,7 +918,12 @@ fn main() -> ExitCode {
         Cli::Serve { port, roots } => serve(port, roots),
         Cli::Update { install } => update(install),
         Cli::Ps4Update { update, game, dir } => ps4_update(&update, &game, &dir),
-        Cli::DlcLicence { id, title, dir } => dlc_licence(&id, &title, &dir),
+        Cli::DlcLicence {
+            id,
+            title,
+            dir,
+            key,
+        } => dlc_licence(&id, &title, key, &dir),
     }
 }
 
@@ -922,10 +939,10 @@ fn ps4_update(update: &Path, game: &Path, dir: &Path) -> ExitCode {
     }
 }
 
-fn dlc_licence(id: &str, title: &str, dir: &Path) -> ExitCode {
+fn dlc_licence(id: &str, title: &str, key: Option<[u8; 16]>, dir: &Path) -> ExitCode {
     let made = match id.get(7..11) {
-        Some("PPSA") => ps5_dump_forge_core::ps5_parts::licence(id, title, dir),
-        _ => ps5_dump_forge_core::ps4_parts::licence(id, title, dir),
+        Some("PPSA") => ps5_dump_forge_core::ps5_parts::licence(id, title, key, dir),
+        _ => ps5_dump_forge_core::ps4_parts::licence(id, title, key, dir),
     };
     match made {
         Ok(made) => print_out(&format!("{}\n", made.path.display())),
