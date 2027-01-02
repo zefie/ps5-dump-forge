@@ -35,12 +35,10 @@ impl Keys {
         Ok(Self(keys.collect::<anyhow::Result<_>>()?))
     }
 
-    /// The key of the DLC `content_id`; zeros are none.
+    /// The key of the DLC `content_id`. Zeros are what the console told, `None` is not known.
     pub fn of(&self, content_id: &str) -> Option<[u8; 16]> {
         let label = content_id.get(20..)?;
-        (self.0.iter().find(|(l, _)| l == label))
-            .map(|(_, k)| *k)
-            .filter(|k| *k != [0; 16])
+        (self.0.iter().find(|(l, _)| l == label)).map(|(_, k)| *k)
     }
 }
 
@@ -453,7 +451,10 @@ mod tests {
         .unwrap();
         let keys = Keys::read(&list).unwrap();
         assert_eq!(keys.of(&ps5[0].content_id), key(one));
-        assert_eq!(keys.of("UP0001-PPSA00001_00-NOTHING000000000"), None);
+        assert_eq!(
+            keys.of("UP0001-PPSA00001_00-NOTHING000000000"),
+            Some([0; 16])
+        );
         assert_eq!(keys.of("UP0001-PPSA00001_00-UNKNOWN000000000"), None);
         std::fs::write(&list, "COSTUME000000001 12\n").unwrap();
         assert!(Keys::read(&list).is_err());
