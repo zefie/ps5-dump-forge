@@ -1730,7 +1730,7 @@ write safety); `docs/LZ4.md` the Pack user guide (zstd and LZ4 packs); `docs/zst
   cookies, any error = no toast), `tag_name` `vX.Y.Z` newer than the running version (a prerelease is older than
   its release) and the release lists this build's exact asset (`ps5-dump-forge-<v>-<asset>`, `state`
   `uploaded`, `size` > 0). The toast shows only after a successful check that found an installable update; any
-  failure (offline, DNS, HTTP, JSON, timeout) is silent: no toast, no error, no offline state. `UpdateToast.tsx`
+  failure (offline, DNS, HTTP, JSON, timeout) is silent: no toast, no error, no offline state. In this fork it is off (`CHECKS` in `UpdateToast.tsx`): the releases are upstream's. `UpdateToast.tsx`
   (bottom-right, bottom-left in RTL, full width under 600px, above the build bar and the phone rail, the page's end padded by `.shell.has-toast`; a hidden always-mounted `role="status"` holds
   its title; once per start; Later / Update; a failed update says why with Close / Retry; the app's, once
   the browser opens the download, says so with Close). Transport `updateTarget()` (`{version, asset}`, null = no

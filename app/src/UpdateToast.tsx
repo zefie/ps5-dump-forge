@@ -1,4 +1,5 @@
 // The update toast: checked once per start (update.ts); Later hides it until the app or page closes.
+// Off in this fork: the releases it asks for are upstream's, and one of them would replace the fork.
 
 import { useEffect, useState } from "react";
 
@@ -7,6 +8,8 @@ import { useMessages } from "./i18n";
 import { Icon } from "./icons";
 import { checkUpdate, UPDATE_TIMEOUT } from "./update";
 
+const CHECKS = false as boolean;
+
 // One check per start, StrictMode's second mount included; any failure is no toast.
 let check: Promise<string | null> | null = null;
 // The PS5's page reloads into the new version; a desktop app updates and restarts in place;
@@ -14,6 +17,7 @@ let check: Promise<string | null> | null = null;
 let reloads = false;
 let installs = false;
 function newer(): Promise<string | null> {
+  if (!CHECKS) return Promise.resolve(null);
   check ??= api
     .updateTarget()
     .then(async (t) => {
