@@ -86,6 +86,7 @@ covered the UFS2 extractor, which Forge doesn't use). Those were dropped, not re
 | `0050-merge-ps4-playgo-chunks.patch` | Upstream's 0038-ps4-playgo-trophies on top of the above: the PlayGo chunks also in two-part and update packages; trophy sets stay container entries alone (0040, as in Sony's packages), where upstream keeps them in the image as well. |
 | `0051-whole-licence-names.patch` | `write_licence` cut a DLC's name at 40 characters; `TITLE` holds 127 bytes, and only a longer name is cut now. |
 | `0052-addon-package-entries.patch` | `Ps4Package::with_entries`: an add-on's container files (`param.sfo`, icon, licence) listed too, so that its package can be made again. |
+| `0053-ps4-trophy-names.patch` | Upstream's 0040-ps4-trophy-names. `ps4_pkg_write::extra_trophy` counts only two-digit `trophyNN.trp` names, the ones that get a container entry: `trophy00.trp` was left out for a twin named `trophy1.trp`, and the package had no trophies. |
 
 
 drakmor's `ampr_emu` runtime is no longer vendored or embedded: `ps5-dump-forge-lz4` still recognises its builds in a game folder (`runtime::classify` by pinned SHA-256, `runtime::version_of`), and `scripts/check-lz4.sh` takes its 0.4.2.1 source archive from `AMPR_EMU_SRC`.
